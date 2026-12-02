@@ -158,7 +158,8 @@ class TestProfile(unittest.TestCase):
         self.assertEqual(layers.resolve().description, "A pirate")
 
     def test_cpu_mapping(self):
-        self.assertEqual(map_to_cpu(DEFAULT_DESCRIPTION).sid, 7)
+        self.assertEqual(map_to_cpu(DEFAULT_DESCRIPTION).sid, 2)       # Truly: the mid female voice
+        self.assertEqual(map_to_cpu("A man in his late thirties, relaxed, mid-low").sid, 7)
         self.assertEqual(map_to_cpu("A deep gravelly voice").sid, 6)
         self.assertEqual(map_to_cpu("an older man, booming bass").sid, 9)
         self.assertEqual(map_to_cpu("a woman, bright and young").sid, 3)

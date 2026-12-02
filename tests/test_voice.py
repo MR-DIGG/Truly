@@ -339,8 +339,8 @@ class TestLiveLoop(unittest.TestCase):
             L.control(type="settings", mode="open", listen_for="name")
             L.audio(frames(speech_s=0.8, silence_s=0.9))
             self.assertTrue(L.wait_for(lambda: "dropped" in L.ws.types()))
-            self.assertTrue(any(e["payload"]["reason"] == "not addressed to Jason" for e in L.events("percept.rejected")))
-            L.rt.said = "hey jason what time is it"
+            self.assertTrue(any(e["payload"]["reason"] == "not addressed to Truly" for e in L.events("percept.rejected")))
+            L.rt.said = "hey truly what time is it"
             L.audio(frames(speech_s=0.8, silence_s=0.9))
             self.assertTrue(L.wait_for(lambda: "final" in L.ws.types()))
             self.assertEqual(next(t for t in L.ws.texts if t["type"] == "final")["text"], "What time is it")

@@ -29,7 +29,7 @@ _real_connect = socket.socket.connect
 def _loopback_only(self, address):  # ADR-0009: this process never reaches the network
     host = address[0] if isinstance(address, tuple) else address
     if isinstance(host, str) and host not in ("127.0.0.1", "localhost", "::1"):
-        raise OSError(f"network access is disabled for Jason's voice worker ({host})")
+        raise OSError(f"network access is disabled for Truly's voice worker ({host})")
     return _real_connect(self, address)
 
 
