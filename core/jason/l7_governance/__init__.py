@@ -60,7 +60,7 @@ def odd_path(path: str) -> str | None:
     """
     s = str(path).replace("\\", "/")
     if s.startswith("//"):
-        return "network and device paths aren't allowed (Jason is offline)"
+        return "network and device paths aren't allowed (Truly is offline)"
     tail = s[2:] if len(s) > 1 and s[1] == ":" else s
     if ":" in tail:
         return "paths with ':' after the drive (alternate data streams) aren't allowed"
@@ -172,13 +172,13 @@ class Governance:
             return False, "on the deny list"
         if write and path_matches(path, self._paths("deny_write"), self.root) and \
                 not path_matches(path, self._paths("writable"), self.root):
-            return False, "read-only to Jason's tools"
+            return False, "read-only to Truly's tools"
         return path_matches(path, self._paths("allow"), self.root), "in an allowed folder"
 
     def decide(self, capability: str, scope: str, tier: int, side_effects: str) -> Decision:
         """permissions-model.md §3, in order."""
         if self.killed():
-            return Decision("deny", "step 1: kill switch", "Jason is halted", 0)
+            return Decision("deny", "step 1: kill switch", "Truly is halted", 0)
         is_path = "/" in scope or "\\" in scope or ":" in scope
         is_internal = capability.startswith("jason.") or capability.startswith("clock.") or capability == "proc.run_script"
         if is_path and not is_internal:
@@ -196,7 +196,7 @@ class Governance:
             if side_effects != "none" and path_matches(scope, self._paths("deny_write"), self.root) and \
                     not path_matches(scope, self._paths("writable"), self.root):
                 return Decision("deny", "step 2: scope denied",
-                                "Jason's own folder is read-only to his tools (only workspace/ is writable)", 0)
+                                "Truly's own folder is read-only to her tools (only workspace/ is writable)", 0)
         always_confirm = self.policy.get("escalation", {}).get("always_confirm_capabilities", [])
         default_max = int(self.policy.get("tiers", {}).get("default_max", 2))
         if capability in always_confirm:

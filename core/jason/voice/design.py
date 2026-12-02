@@ -15,27 +15,27 @@ from jason.voice.profile import DEFAULT_DESCRIPTION, check_description, load_bas
 SAMPLE = ("Morning. I went through the folder while you were out: three drafts, one of them actually finished. "
           "Want the short version, or the honest one?")
 
-# Starting points. Character types, never real people (ADR-0008). Ian and Jason can write anything else.
+# Starting points. Character types, never real people (ADR-0008). Ian and Truly can write anything else.
 PRESETS = [
-    {"id": "home", "name": "Jason (default)", "description": DEFAULT_DESCRIPTION},
+    {"id": "home", "name": "Truly (default)", "description": DEFAULT_DESCRIPTION},
     {"id": "london", "name": "London, dry",
-     "description": "A man in his late thirties, relaxed mid-low voice, London accent, dry and unhurried"},
+     "description": "A woman in her late thirties, relaxed mid-low voice, London accent, dry and unhurried"},
     {"id": "late-night", "name": "Late-night radio",
-     "description": "A man in his forties with a deep, warm, slightly husky voice, close to the microphone, "
+     "description": "A woman in her forties with a low, warm, slightly husky voice, close to the microphone, "
                     "slow and easy, like a late-night radio host"},
     {"id": "bright", "name": "Quick and bright",
-     "description": "A man in his late twenties, clear light voice, quick and energetic, friendly American accent"},
+     "description": "A woman in her late twenties, clear bright voice, quick and energetic, friendly American accent"},
     {"id": "butler", "name": "Formal butler",
      "description": "An older Englishman, crisp received pronunciation, precise and composed, faintly amused"},
     {"id": "storyteller", "name": "Storyteller",
      "description": "A man in his fifties, rich low baritone, textured and warm, takes his time like he's "
                     "telling a story by a fire"},
     {"id": "southern", "name": "Southern drawl",
-     "description": "A laid-back man in his thirties with a gentle Southern American drawl, warm and easygoing"},
+     "description": "A laid-back woman in her thirties with a gentle Southern American drawl, warm and easygoing"},
     {"id": "noir", "name": "Noir narrator",
      "description": "A gravelly, low male voice, world-weary and deadpan, like a 1940s detective narrating"},
-    {"id": "woman-warm", "name": "Warm, female",
-     "description": "A woman in her thirties, warm mid-range voice, calm and wry, unhurried"},
+    {"id": "man-warm", "name": "Warm, male",
+     "description": "A man in his late thirties with a relaxed, mid-low voice, a little dry and unhurried"},
 ]
 
 

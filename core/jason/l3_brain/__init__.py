@@ -386,7 +386,7 @@ class Brain:
                                                                   "message": str(exc)[:300]}, level="error")
             status = getattr(self.models, "status", {}) or {}
             if not getattr(self.models, "specs", None):
-                msg = "My model isn't installed yet. Run install-jason.cmd and choose \"Install Jason's brain\"."
+                msg = "My model isn't installed yet. Run install-jason.cmd to install Truly's brain."
             elif any(v in ("loading", "restarting") for v in status.values()):
                 msg = "Still loading my model. Give me a minute and try again."
             else:
@@ -648,7 +648,7 @@ class Brain:
         home = Path.home()
         rows = [("Home", home), ("Documents", home / "Documents"), ("Desktop", home / "Desktop"),
                 ("Downloads", home / "Downloads"), ("Pictures", home / "Pictures"),
-                ("Jason's project folder (read-only to you)", self.root),
+                ("Truly's project folder (read-only to you)", self.root),
                 ("Your workspace (yours to write in)", self.root / "workspace")]
         return "\n".join(f"- {name}: {str(path).replace(chr(92), '/')}" for name, path in rows)
 

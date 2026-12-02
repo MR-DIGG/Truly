@@ -28,7 +28,7 @@ VOICE_WORD_CAP = 70        # spoken words per answer before "the rest is on scre
 PREROLL_S = 0.35           # audio kept from just before speech was detected
 MAX_TURN_S = 40.0
 BARGEIN_MIN_MS = 250       # speech must last this long while Jason talks before it counts as an interruption
-NAME = re.compile(r"^\W*(hey|ok|okay|hi|yo)?\W*jason\b[\s,.!?]*", re.I)
+NAME = re.compile(r"^\W*(hey|ok|okay|hi|yo)?\W*truly\b[\s,.!?]*", re.I)
 
 
 class VoiceOut:
@@ -455,9 +455,9 @@ class VoiceSession:
                                                 "reason": why}, request_id=rid, thread_id=self.thread, span_id=self._span(rid))
         if self.mode == "open" and self.listen_for == "name":
             if not NAME.match(text):
-                self.bus.publish("percept.rejected", {"channel": "voice", "reason": "not addressed to Jason"},
+                self.bus.publish("percept.rejected", {"channel": "voice", "reason": "not addressed to Truly"},
                                  request_id=rid, thread_id=self.thread, span_id=self._span(rid))
-                self.send({"type": "dropped", "request_id": rid, "reason": "not addressed to Jason", "text": text})
+                self.send({"type": "dropped", "request_id": rid, "reason": "not addressed to Truly", "text": text})
                 return
             text = NAME.sub("", text).strip() or text
         text = text[:1].upper() + text[1:]

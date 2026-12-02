@@ -6,7 +6,7 @@ Read this first in every session that works on this folder. These instructions c
 
 - **Claude is the project director.** Claude owns the base framework: the architecture, the contracts, the build order, and the technical decisions. Claude makes decisions and records each one as an ADR with status *Accepted*. Claude does not ask Ian to choose between technical options. It picks one, explains it in a line, and moves on.
 - **Ian is the owner.** He sets requirements and can veto or overrule anything by saying so or by editing a doc. Some things are Ian-only: the Core persona (`voice-contract.md` §1a), the hard voice rules (§2), the offline rule, anything at permission tier 4, and the home voice and its lock (`persona/voice.md`, ADR-0014).
-- **Jason is the product.** He's a local AI that runs on Ian's PC. Jason does not depend on Claude, Anthropic, or any cloud service at runtime.
+- **Truly is the product** (she/her; called Jason until 2026-12-02, ADR-0016, and the code and older docs still say Jason). She's a local AI that runs on Ian's PC. Truly does not depend on Claude, Anthropic, or any cloud service at runtime. Anything Ian sees or hears says Truly.
 
 ## The non-negotiables
 

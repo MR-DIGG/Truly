@@ -40,7 +40,7 @@ def load_sherpa(root: Path):
         pass
     pylib = Path(root) / "runtime" / "pylib"
     if not (pylib / "sherpa_onnx").is_dir():
-        raise VoiceUnavailable("Voice isn't installed yet. Run install-jason.cmd and choose \"Install Jason's voice\".")
+        raise VoiceUnavailable("Voice isn't installed yet. Run install-jason.cmd to install Truly's voice.")
     if str(pylib) not in sys.path:
         sys.path.insert(0, str(pylib))
     if os.name == "nt":
@@ -420,7 +420,7 @@ class VoiceRuntime:
         try:
             if self.models.missing:
                 raise VoiceUnavailable("Voice isn't installed yet (missing: " + ", ".join(self.models.missing)
-                                       + "). Run install-jason.cmd and choose \"Install Jason's voice\".")
+                                       + "). Run install-jason.cmd to install Truly's voice.")
             self.sherpa = load_sherpa(self.root)
             self.recognizer = Recognizer(self.sherpa, self.models.stt, self.threads)
             if self.models.supertonic is not None:

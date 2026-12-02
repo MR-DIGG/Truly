@@ -29,11 +29,11 @@ def _listen(done: threading.Event, state: dict) -> None:
         if kind == "status" and msg.get("text"):
             print(f"  ({msg['text']})", flush=True)
         elif kind == "delta":
-            print((msg.get("sep", " ") if state.get("started") else "Jason: ") + msg["text"], end="", flush=True)
+            print((msg.get("sep", " ") if state.get("started") else "Truly: ") + msg["text"], end="", flush=True)
             state["started"] = True
         elif kind == "done":
             if not state.get("started"):
-                print("Jason: " + msg.get("text", ""), end="")
+                print("Truly: " + msg.get("text", ""), end="")
             print(f"\n  [{msg.get('path', '')} {msg.get('ms', '')} ms]" if msg.get("ms") else "", flush=True)
             done.set()
 
@@ -44,11 +44,11 @@ def main() -> None:
         c.request("GET", "/v1/status")
         status = json.loads(c.getresponse().read())
     except OSError:
-        print("Jason isn't running. Start him with start-jason.cmd first.")
+        print("Truly isn't running. Start her with Truly.exe first.")
         sys.exit(1)
     if status.get("brain") != "real":
-        print("Note: Jason's model isn't loaded yet:", ", ".join(status.get("missing") or [status.get("brain", "")]))
-    print("Talk to Jason. Ctrl+C to quit.\n")
+        print("Note: Truly's model isn't loaded yet:", ", ".join(status.get("missing") or [status.get("brain", "")]))
+    print("Talk to Truly. Ctrl+C to quit.\n")
     state: dict = {}
     while True:
         try:

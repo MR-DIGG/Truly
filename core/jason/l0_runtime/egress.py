@@ -51,7 +51,7 @@ def _block(destination: str) -> None:
             _reporter(destination, _caller())
         except Exception:  # noqa: BLE001
             pass
-    raise EgressBlocked(f"Jason is offline (ADR-0009): blocked connection to {destination}")
+    raise EgressBlocked(f"Truly is offline (ADR-0009): blocked connection to {destination}")
 
 
 def _address_host(sock: socket.socket, address) -> str | None:

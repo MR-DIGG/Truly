@@ -1,4 +1,4 @@
-"""Truly.exe — the one-file launcher for Jason (built by packaging/truly.spec).
+"""Truly.exe — the one-file launcher for Truly (formerly Jason) (built by packaging/truly.spec).
 
 Double-click Truly.exe and it does what start-jason.cmd used to do:
   - starts the dashboard backend (L6) as a second, windowless copy of itself, and opens the dashboard;
@@ -128,7 +128,7 @@ def start() -> int:
     code = 0
     try:
         host = Host().boot()
-        say(f"Jason is running (brain: {host.brain_mode}). Dashboard: http://127.0.0.1:{port}/")
+        say(f"Truly is running (brain: {host.brain_mode}). Dashboard: http://127.0.0.1:{port}/")
         say("To stop: the Stop button in the dashboard, Ctrl+C here, or close this window.")
         host.run_until_stopped()
     except Exception:  # noqa: BLE001
@@ -136,7 +136,7 @@ def start() -> int:
         text = traceback.format_exc()
         (logs / "truly-crash.log").open("a", encoding="utf-8").write(time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n")
         say(text)
-        say("Jason stopped because of an error (saved in data/logs/truly-crash.log). The dashboard stays open.")
+        say("Truly stopped because of an error (saved in data/logs/truly-crash.log). The dashboard stays open.")
         wait_for_enter()
     else:
         if kill.exists():
@@ -168,7 +168,7 @@ def sentinel(name: str) -> int:
     data = ROOT / "data"
     data.mkdir(parents=True, exist_ok=True)
     (data / name).write_text("Truly.exe", encoding="utf-8")
-    say("Emergency stop sent." if name == "KILL" else "Stop sent. Jason will close in a moment.")
+    say("Emergency stop sent." if name == "KILL" else "Stop sent. Truly will close in a moment.")
     return 0
 
 

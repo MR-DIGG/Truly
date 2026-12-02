@@ -38,13 +38,13 @@ PLANS = ["explain why the dashboard is a separate process, step by step",
          "compare the fast path and the deliberate path in detail",
          "walk me through how a permission prompt works",
          "should I keep the event log as NDJSON or switch to SQLite? think it through",
-         "plan out what Jason needs before he can read files"]
+         "plan out what Truly needs before she can read files"]
 # Ian's first real conversation (2026-10-21), replayed turn by turn with the model's own replies as history.
 # Each turn: (message, check). Checks run on the raw model output, before the Shaper, so they measure the
 # prompt + model, not the safety net.
 CONVERSATION = [
     ("hello", None),
-    ("Great jason, do you know where you are?", None),
+    ("Great truly, do you know where you are?", None),
     ("Have you seen Tron?", None),
     ("Do you know the plot?", None),
     ("Not really the plot", "concedes"),
@@ -87,7 +87,7 @@ def main() -> int:
         c = http.client.HTTPConnection("127.0.0.1", 7342, timeout=1)
         c.request("GET", "/v1/status")
         c.getresponse()
-        print("Jason is running. Stop him first (stop-jason.cmd) so the benchmark gets the GPU to itself.")
+        print("Truly is running. Stop her first (close Truly.exe) so the benchmark gets the GPU to itself.")
         return 1
     except OSError:
         pass
@@ -95,7 +95,7 @@ def main() -> int:
     sup = ModelSupervisor(ROOT, lambda t, p, level="info": print(f"  [{t}] {p.get('reason') or p.get('model')}"),
                           ROOT / "data" / "logs")
     if not sup.load_installed():
-        print("Install Jason's brain first (install-jason.cmd).")
+        print("Install Truly's brain first (install-jason.cmd).")
         return 1
     model = Path(args.model).resolve() if args.model else sup.specs["brain"].model_file
     label = args.label or model.stem
@@ -187,7 +187,7 @@ def main() -> int:
              "|---|---|---|---|---|"]
     for r in rows:
         lines.append(f"| {r['ttft']:.0f} ms | {r['tps']:.1f} | {'yes' if r['hit'] else ''} | {r['q']} | {r['text'][:120]} |")
-    lines += ["", "## Character check", "", "| Ian | Jason | Problems |", "|---|---|---|"]
+    lines += ["", "## Character check", "", "| Ian | Truly | Problems |", "|---|---|---|"]
     for c in convo:
         lines.append(f"| {c['q']} | {c['reply'][:160].replace('|', '/')} | {'; '.join(c['problems'])} |")
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")

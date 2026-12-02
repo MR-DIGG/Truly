@@ -412,7 +412,7 @@ class ModelSupervisor:
                     proc.terminate()
                 self.publish("runtime.model.unhealthy", {"role": role, "model": self.specs[role].label,
                                                          "reason": f"{reason}; gave up after {self.MAX_RESTARTS} restarts "
-                                                                   "(restart Jason to try again)"}, level="error")
+                                                                   "(restart Truly to try again)"}, level="error")
                 continue
             self.status[role] = "restarting"
             self.publish("runtime.model.unhealthy", {"role": role, "model": self.specs[role].label, "reason": reason},

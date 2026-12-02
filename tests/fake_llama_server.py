@@ -53,7 +53,7 @@ def script(body: dict) -> str:
         if "morning" in last:
             return "Morning. What are we doing?"
         if "name" in last:
-            return "Jason. I run on your PC, offline, and I'm still learning how you like to work."
+            return "Truly. I run on your PC, offline, and I'm still learning how you like to work."
     return default_script(body)
 
 

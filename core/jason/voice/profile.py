@@ -22,7 +22,7 @@ from pathlib import Path
 
 from jason.l0_runtime.ids import utc_now_iso
 
-DEFAULT_DESCRIPTION = ("A man in his late thirties with a relaxed, mid-low voice, a little dry and unhurried, "
+DEFAULT_DESCRIPTION = ("A woman in her late thirties with a relaxed, mid-low voice, a little dry and unhurried, "
                        "with a hint of amusement")
 MAX_CHARS = 300
 MAX_PERMANENT_PER_DAY = 20
@@ -145,16 +145,16 @@ def write_baseline(root: Path, description: str, *, locked: bool | None = None, 
             lines.append(f"{k}: {v}")
     f = voice_md(root)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(f"""# Jason's voice
+    f.write_text(f"""# Truly's voice
 
 Ian's file (ADR-0008, ADR-0014). Last set {date.today().isoformat()} from the dashboard's Voice tab, or edit by hand.
 
 {chr(10).join(lines)}
 
-- **description** is Jason's home voice, written like a casting note. Engines that design voices from text use it
+- **description** is Truly's home voice, written like a casting note. Engines that design voices from text use it
   directly; the CPU engines use the nearest voice they have.
-- **jason_can_change**: `yes` lets Jason change his own voice (each change is versioned and revertible in the Voice
-  tab); `no` locks him to this description.
+- **jason_can_change**: `yes` lets Truly change her own voice (each change is versioned and revertible in the Voice
+  tab); `no` locks her to this description.
 - **engine / mix / speed** (optional) pin a CPU voice instead of letting it follow the description.
 """, encoding="utf-8")
     return load_baseline(root)

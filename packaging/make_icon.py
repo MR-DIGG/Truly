@@ -1,4 +1,4 @@
-"""Draws packaging/assets/truly.ico: the dashboard's mark (navy tile, a line, a gold dot) at icon sizes.
+"""Draws packaging/assets/truly.ico: the dashboard's mark (black tile, a white line, a yellow dot) at icon sizes.
 
     python packaging/make_icon.py      (needs Pillow; only for changing the icon, not for building)
 """
@@ -15,9 +15,9 @@ def tile(size: int) -> Image.Image:
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     u = n / 32  # the favicon's 32x32 grid
-    d.rounded_rectangle([0, 0, n - 1, n - 1], radius=6 * u, fill="#1A2232")
-    d.line([5 * u, 16 * u, 27 * u, 16 * u], fill="#E8E2D4", width=max(1, round(2 * u)))
-    d.ellipse([15 * u, 11 * u, 25 * u, 21 * u], fill="#CFA046")
+    d.rounded_rectangle([0, 0, n - 1, n - 1], radius=6 * u, fill="#000000")
+    d.line([5 * u, 16 * u, 27 * u, 16 * u], fill="#FFFFFF", width=max(1, round(3 * u)))
+    d.ellipse([14 * u, 10 * u, 26 * u, 22 * u], fill="#FFD60A", outline="#000000", width=max(1, round(2 * u)))
     return img.resize((size, size), Image.LANCZOS)
 
 
