@@ -1,4 +1,4 @@
-// Voice in the dashboard (ADR-0012): microphone → Jason's core, Jason's voice → speakers.
+// Voice in the dashboard (ADR-0012): microphone → Truly's core, Truly's voice → speakers.
 // The browser does the audio I/O because it gives us echo cancellation for free, which is what makes
 // hands-free mode usable without headphones. Everything stays on 127.0.0.1.
 const CAPTURE_WORKLET = `
@@ -98,7 +98,7 @@ export class Voice {
             case "dropped":
                 s.hearing = false;
                 s.partial = "";
-                s.note = m.reason === "not addressed to Jason" ? `Ignored (no "Jason"): “${m.text}”` : m.reason;
+                s.note = m.reason === "not addressed to Truly" ? `Ignored (no "Truly"): “${m.text}”` : m.reason;
                 break;
             case "say":
                 this.pendingSay.push({ rid: m.request_id, text: m.text });

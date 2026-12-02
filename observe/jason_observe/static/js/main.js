@@ -1,4 +1,4 @@
-// Jason dashboard (L6). Hash routes: #/ now, #/traces, #/trace/<id>, #/events, #/tools, #/voice
+// Truly dashboard (L6). Hash routes: #/ now, #/traces, #/trace/<id>, #/events, #/tools, #/voice
 import { api, stream } from "./api.js";
 import { buildPipeline, fmtMs } from "./model.js";
 import { renderPipeline } from "./pipeline.js";
@@ -72,7 +72,7 @@ function connectChannel() {
             asks.set(msg.tool_request_id, { tid: msg.tool_request_id, rid: msg.request_id, prompt: msg.prompt,
                 options: msg.options ?? ["once", "deny"], answering: false });
             if (document.hidden)
-                notify("Jason needs a yes or no", msg.prompt);
+                notify("Truly needs a yes or no", msg.prompt);
         }
         if (msg.type === "answered")
             asks.delete(msg.tool_request_id);
@@ -116,7 +116,7 @@ function connectChannel() {
 function notify(title, body) {
     try {
         if ("Notification" in window && Notification.permission === "granted")
-            new Notification(title, { body, tag: "jason" });
+            new Notification(title, { body, tag: "truly" });
     }
     catch { /* notifications are a nicety */ }
 }
@@ -142,7 +142,7 @@ function remind(id, text) {
     if (notices.some((n) => n.id === id))
         return;
     notices.push({ id, text, at: Date.now() });
-    notify("Jason", text);
+    notify("Truly", text);
     chime();
     schedule();
 }
@@ -172,11 +172,11 @@ function askingCard() {
     if (a) {
         const btns = ["once", "session", "standing", "deny"].filter((o) => a.options.includes(o)).map((o) => h("button", { type: "button", class: o === "deny" ? "ask-no" : o === "once" ? "ask-yes" : "quiet",
             disabled: a.answering, onclick: () => answerAsk(a, o) }, ANSWER_LABELS[o]));
-        kids.push(h("div", { class: "asking", role: "alertdialog", "aria-label": "Jason is asking permission" }, h("p", { class: "ask-q" }, h("strong", {}, "Jason is asking: "), a.prompt), h("div", { class: "ask-btns" }, ...btns), h("p", { class: "asking-note" }, "Or type yes, no, or always in the box.")));
+        kids.push(h("div", { class: "asking", role: "alertdialog", "aria-label": "Truly is asking permission" }, h("p", { class: "ask-q" }, h("strong", {}, "Truly is asking: "), a.prompt), h("div", { class: "ask-btns" }, ...btns), h("p", { class: "asking-note" }, "Or type yes, no, or always in the box.")));
     }
     return kids.length ? h("div", { class: "asking-stack" }, ...kids) : null;
 }
-async function sendToJason(text) {
+async function sendToTruly(text) {
     if (!text.trim() || sending)
         return;
     sending = true;
@@ -282,7 +282,7 @@ function renderHeader() {
     const hw = status?.hardware ?? {};
     const right = $("#sys");
     const gpu = hw.gpu_name ? `${hw.gpu_name.replace("NVIDIA GeForce ", "")}${hw.vram_gb ? `, ${Math.round(hw.vram_gb)} GB` : ""}` : "no GPU detected";
-    const du = status?.data_usage; // L6 retention (ADR-0013 §9): Jason's data/ against its cap
+    const du = status?.data_usage; // L6 retention (ADR-0013 §9): Truly's data/ against its cap
     const sig = [gpu, hw.profile, hw.disk_free_gb, status?.egress_blocked, status?.disk_low ? 1 : 0, connected, status?.core_down,
         du ? Math.round(du.pct) : "",
         location.hash.split("/")[1] || "", status?.config?.fake_brain].join("|");
@@ -290,8 +290,8 @@ function renderHeader() {
         return;
     headerSig = sig;
     right.replaceChildren(h("span", { class: "sys-item", title: `Hardware profile ${hw.profile ?? "?"}${hw.min_cuda ? `; needs CUDA ${hw.min_cuda}+` : ""}` }, h("span", { class: "sys-k" }, "GPU "), gpu), h("span", { class: `sys-item ${status && status.egress_blocked ? "warn" : ""}`,
-        title: "Jason blocks every connection that leaves this PC (ADR-0009)" }, h("span", { class: "sys-k" }, "Network "), status && status.egress_blocked ? `offline, ${status.egress_blocked} blocked` : "offline"), h("span", { class: `sys-item ${status?.disk_low ? "warn" : ""}` }, h("span", { class: "sys-k" }, "Disk "), hw.disk_free_gb !== undefined ? `${Math.round(hw.disk_free_gb)} GB free` : "…"), du ? h("span", { class: `sys-item ${du.pct >= 80 ? "warn" : ""}`,
-        title: "Jason's own data folder. Over the cap, the oldest traces are pruned; memory and the audit log never are." }, h("span", { class: "sys-k" }, "Data "), `${(du.used_bytes / 1024 ** 3).toFixed(1)} of ${Math.round(du.cap_bytes / 1024 ** 3)} GB`) : "", h("span", { class: `sys-item conn ${connected ? "on" : "off"}` }, connected ? (status?.core_down ? "Jason stopped" : "Live") : "Reconnecting"));
+        title: "Truly blocks every connection that leaves this PC (ADR-0009)" }, h("span", { class: "sys-k" }, "Network "), status && status.egress_blocked ? `offline, ${status.egress_blocked} blocked` : "offline"), h("span", { class: `sys-item ${status?.disk_low ? "warn" : ""}` }, h("span", { class: "sys-k" }, "Disk "), hw.disk_free_gb !== undefined ? `${Math.round(hw.disk_free_gb)} GB free` : "…"), du ? h("span", { class: `sys-item ${du.pct >= 80 ? "warn" : ""}`,
+        title: "Truly's own data folder. Over the cap, the oldest traces are pruned; memory and the audit log never are." }, h("span", { class: "sys-k" }, "Data "), `${(du.used_bytes / 1024 ** 3).toFixed(1)} of ${Math.round(du.cap_bytes / 1024 ** 3)} GB`) : "", h("span", { class: `sys-item conn ${connected ? "on" : "off"}` }, connected ? (status?.core_down ? "Truly stopped" : "Live") : "Reconnecting"));
     const route = location.hash.split("/")[1] || "";
     document.querySelectorAll("nav a").forEach((a) => {
         const r = a.dataset.route;
@@ -300,7 +300,7 @@ function renderHeader() {
     const fake = $("#fake");
     const brainMode = status?.brain;
     fake.hidden = !(brainMode === "fake");
-    fake.textContent = "No model is installed yet, so a stand-in brain is playing pretend requests to show how the dashboard works. Run install-jason.cmd and choose \"Install Jason's brain\".";
+    fake.textContent = "No model is installed yet, so a stand-in brain is playing pretend requests to show how the dashboard works. Run install-jason.cmd to install Truly's brain.";
     const stop = $("#stop");
     stop.hidden = !status || status.core_down;
 }
@@ -346,14 +346,14 @@ function detailFor(pipe) {
             body.append(live.text);
         else
             body.append(h("span", { class: "reply-stage" }, `${STAGE_WORDS[live.stage] ?? live.stage}${live.detail ? `: ${live.detail}` : ""}`));
-        box.append(h("p", { class: "answer-k" }, "Jason"), body);
+        box.append(h("p", { class: "answer-k" }, "Truly"), body);
         if (!live.done)
             box.append(h("p", { class: "hint" }, "Select any step to see exactly what happened in it."));
         return box;
     }
     if (!selected) {
         const answer = pipe.nodes.find((n) => n.stage === "commit");
-        box.append(h("p", { class: "hint" }, answer ? h("span", {}, h("span", { class: "answer-k" }, "Jason said "), answer.summary)
+        box.append(h("p", { class: "hint" }, answer ? h("span", {}, h("span", { class: "answer-k" }, "Truly said "), answer.summary)
             : "Select any step to see exactly what happened in it."));
         return box;
     }
@@ -450,8 +450,8 @@ let sayNote = null;
 let vbar = null;
 const vel = {};
 function buildComposer() {
-    sayInput = h("input", { type: "text", class: "say-input", placeholder: "Say something to Jason",
-        "aria-label": "Message to Jason", autocomplete: "off",
+    sayInput = h("input", { type: "text", class: "say-input", placeholder: "Say something to Truly",
+        "aria-label": "Message to Truly", autocomplete: "off",
         oninput: (e) => { draftText = e.target.value; } });
     sayButton = h("button", { type: "submit", class: "say-send" }, "Send");
     sayNote = h("p", { class: "say-note", hidden: true });
@@ -460,7 +460,7 @@ function buildComposer() {
             const text = sayInput.value;
             if (!text.trim())
                 return;
-            sendToJason(text).then(() => { if (!draftText)
+            sendToTruly(text).then(() => { if (!draftText)
                 sayInput.value = ""; });
         } }, sayInput, sayButton);
     composerEl = h("div", { class: "say-wrap" }, form, buildVoiceBar(), sayNote);
@@ -478,7 +478,7 @@ function buildVoiceBar() {
             voice.releaseTalk(); } }, "Hold to talk");
     const mode = h("button", { type: "button", class: "quiet", "aria-pressed": "false",
         onclick: () => voice.setMode(voice.state.mode === "open" ? "ptt" : "open") }, "Hands-free");
-    const speak = h("select", { class: "speak-sel", "aria-label": "When Jason speaks",
+    const speak = h("select", { class: "speak-sel", "aria-label": "When Truly speaks",
         onchange: (e) => voice.setSpeak(e.target.value) }, h("option", { value: "voice" }, "Speak replies to voice"), h("option", { value: "all" }, "Speak every reply"), h("option", { value: "off" }, "Silent"));
     const hush = h("button", { type: "button", class: "quiet", hidden: true, onclick: () => voice.stopPlayback() }, "Stop talking");
     const live = h("span", { class: "v-live", "aria-live": "polite" });
@@ -504,7 +504,7 @@ function updateVoiceBar() {
         vel.speak.value = s.speak;
     vel.hush.hidden = !s.speaking;
     const text = !ready ? (s.server === "loading" ? "Voice is loading…" : s.server === "unreachable" ? "" : s.reason || "Voice isn't available.")
-        : s.micError || (s.partial ? `“${s.partial}”` : s.caption ? `Jason: ${s.caption}` : s.note);
+        : s.micError || (s.partial ? `“${s.partial}”` : s.caption ? `Truly: ${s.caption}` : s.note);
     if (vel.live.textContent !== text)
         vel.live.textContent = text;
     vel.live.classList.toggle("hearing", !!s.partial);
@@ -524,9 +524,9 @@ function updateComposer() {
     const label = sending ? "Sending" : "Send";
     if (sayButton.textContent !== label)
         sayButton.textContent = label;
-    const note = !channelUp ? "Can't reach Jason's chat. Is start-jason.cmd running?"
-        : brain === "fake" ? "No model installed yet, so Jason can't answer. Run install-jason.cmd and choose \"Install Jason's brain\"."
-            : loading ? "Jason's brain is still loading onto the GPU. You can type now; he'll answer once it's ready."
+    const note = !channelUp ? "Can't reach Truly's chat. Is Truly.exe running?"
+        : brain === "fake" ? "No model installed yet, so Truly can't answer. Run install-jason.cmd to install Truly's brain."
+            : loading ? "Truly's brain is still loading onto the GPU. You can type now; she'll answer once it's ready."
                 : "";
     if (sayNote.textContent !== note)
         sayNote.textContent = note;
@@ -543,7 +543,7 @@ function viewNow(main) {
     const rid = currentRequest();
     patch(main, "asking", askingSig(), askingCard);
     if (!rid) {
-        patch(main, "hero", `empty|${status?.core_down}`, () => h("section", { class: "empty" }, h("h2", {}, status?.core_down ? "Jason is stopped." : "Waiting for Jason."), h("p", {}, "Start him with start-jason.cmd in the Jason folder. His first request will appear here as it happens.")));
+        patch(main, "hero", `empty|${status?.core_down}`, () => h("section", { class: "empty" }, h("h2", {}, status?.core_down ? "Truly is stopped." : "Waiting for Truly."), h("p", {}, "Start her by opening Truly.exe in the Truly folder. Her first request will appear here as it happens.")));
         patchThread(main, null, true);
         patch(main, "detail", "none", () => null);
     }
@@ -618,9 +618,9 @@ async function loadTraces() {
 function viewTraces(main) {
     ensureView(main, "traces", ["head", "table"]);
     patch(main, "head", "head", () => {
-        const search = h("input", { type: "search", placeholder: "Search what you said or what Jason answered", value: traceQuery,
+        const search = h("input", { type: "search", placeholder: "Search what you said or what Truly answered", value: traceQuery,
             "aria-label": "Search traces", oninput: (ev) => { traceQuery = ev.target.value; loadTraces(); } });
-        return h("section", { class: "page-head" }, h("h1", {}, "Traces"), h("p", {}, "Every request Jason has handled, newest first. Open one to see every step and replay it."), search);
+        return h("section", { class: "page-head" }, h("h1", {}, "Traces"), h("p", {}, "Every request Truly has handled, newest first. Open one to see every step and replay it."), search);
     });
     patch(main, "table", JSON.stringify(traceRows.map((t) => [t.request_id, t.outcome, t.event_count])) + traceQuery, () => {
         const tbl = h("table", { class: "traces" });
@@ -724,7 +724,7 @@ async function loadTools() {
         toolsError = "";
     }
     catch {
-        toolsError = "Can't reach Jason's core. Is start-jason.cmd running?";
+        toolsError = "Can't reach Truly's core. Is Truly.exe running?";
     }
     schedule();
 }
@@ -750,21 +750,21 @@ function viewTools(main) {
         const sec = (title, note, ...kids) => h("section", { class: "panel tools-panel" }, h("h2", {}, title), note ? h("p", { class: "hint" }, note) : null, ...kids);
         const rem = d.reminders.upcoming.length
             ? h("ul", { class: "tools-list" }, ...d.reminders.upcoming.map((r) => h("li", {}, h("span", { class: "t-when" }, when(r.due)), h("span", { class: "t-what" }, r.text), h("button", { class: "quiet", type: "button", onclick: () => post("/v1/reminders/cancel", { id: r.id }) }, "Cancel"))))
-            : h("p", { class: "muted" }, "None set. Ask him: \"remind me at 9 to…\"");
+            : h("p", { class: "muted" }, "None set. Ask her: \"remind me at 9 to…\"");
         const grants = d.grants.length
             ? h("ul", { class: "tools-list" }, ...d.grants.map((g) => h("li", {}, h("span", { class: "t-what" }, h("code", {}, g.capability), " on ", h("code", {}, g.scope)), h("span", { class: "t-when" }, g.grant_type === "standing" ? "always" : "until restart"), h("button", { class: "quiet", type: "button", onclick: () => post("/v1/grants/revoke", { capability: g.capability, scope: g.scope }) }, "Revoke"))))
-            : h("p", { class: "muted" }, "None. When he asks and you answer \"Always\", it shows up here.");
+            : h("p", { class: "muted" }, "None. When she asks and you answer \"Always\", it shows up here.");
         const cat = h("ul", { class: "tools-list" }, ...d.catalog.map((c) => h("li", {}, h("code", { class: "t-name" }, c.name), h("span", { class: "t-what" }, c.description), h("span", { class: `t-tier tier-${c.tier}` }, c.asks ? "asks first" : TIER_WORDS[c.tier] ?? `tier ${c.tier}`))));
         const kindWord = { tool: "did", answer: "you answered", grant: "grant added", revoke: "grant revoked", deny: "blocked" };
         const acts = d.recent_actions.length
             ? h("ul", { class: "tools-list" }, ...d.recent_actions.slice(0, 30).map((a) => h("li", { class: a.kind === "deny" ? "lvl-warn" : "" }, h("span", { class: "t-when" }, when(a.at)), h("span", { class: "t-kind" }, kindWord[a.kind] ?? a.kind), h("span", { class: "t-what" }, h("code", {}, a.capability ?? ""), " ", a.scope && a.scope !== "-" ? a.scope : "", a.answer ? ` → ${ANSWER_LABELS[a.answer] ?? a.answer}` : "", a.reason ? ` (${a.reason})` : ""))))
             : h("p", { class: "muted" }, "Nothing yet.");
-        return h("div", { class: "tools-grid" }, sec("Reminders", "", rem), sec("Permissions you've given", "He asks before anything outside his allowed folders, and before overwriting a file.", grants), sec("What he did", "From the tamper-evident audit log.", acts), sec("What he can do", "Inside Documents, Desktop, Downloads, Pictures, Videos, Music and his own folder. Anywhere else, he asks.", cat));
+        return h("div", { class: "tools-grid" }, sec("Reminders", "", rem), sec("Permissions you've given", "She asks before anything outside her allowed folders, and before overwriting a file.", grants), sec("What she did", "From the tamper-evident audit log.", acts), sec("What she can do", "Inside Documents, Desktop, Downloads, Pictures, Videos, Music and her own folder. Anywhere else, she asks.", cat));
     });
 }
 // ------------------------------------------------------------------ voice (ADR-0014)
-// A voice is a casting note. Ian sets the home voice and whether Jason may change it; Jason changes his own
-// (every permanent change is listed here with a Revert). Previews use the same engine Jason would.
+// A voice is a casting note. Ian sets the home voice and whether Truly may change it; Truly changes her own
+// (every permanent change is listed here with a Revert). Previews use the same engine Truly would.
 let voiceCat = null;
 let voiceCatErr = "";
 const vd = { draft: "", text: "", prefer: "auto", dirty: false };
@@ -779,7 +779,7 @@ async function loadVoiceCat() {
             vd.draft = voiceCat.current?.description || voiceCat.home || "";
     }
     catch {
-        voiceCatErr = "Can't reach Jason's core. Is start-jason.cmd running?";
+        voiceCatErr = "Can't reach Truly's core. Is Truly.exe running?";
     }
     schedule();
 }
@@ -840,16 +840,16 @@ function viewVoice(main) {
     const sig = JSON.stringify([c, voiceCatErr, vbusy, vnote, vd.prefer, vd.dirty && vd.draft.length, voice.state.listenFor]);
     patch(main, "body", sig, () => {
         if (!c)
-            return h("section", { class: "empty" }, h("h2", {}, "Jason's voice"), h("p", {}, voiceCatErr || "Loading…"));
+            return h("section", { class: "empty" }, h("h2", {}, "Truly's voice"), h("p", {}, voiceCatErr || "Loading…"));
         const st = c.status ?? {}, cur = c.current ?? {};
         const btn = (key, label, on, cls = "quiet") => h("button", { type: "button",
             class: vbusy === key ? `${cls} on` : cls, disabled: !!vbusy && vbusy !== key, onclick: on }, vbusy === key ? "…" : label);
-        const src = { home: "your home voice", living: "a voice Jason chose", session: "Jason's voice for now",
+        const src = { home: "your home voice", living: "a voice Truly chose", session: "Truly's voice for now",
             reply: "a one-reply voice", preview: "preview" };
         const gpu = st.gpu?.state === "ready" ? "GPU voice running (Qwen3-TTS): any description, any accent, full acting."
             : st.gpu?.state === "not installed" ? "GPU voice not installed — run install-jason.cmd, stage 4, for any accent and full acting. Until then the nearest CPU voice is used."
                 : `GPU voice: ${st.gpu?.state ?? "?"}${st.gpu?.reason ? ` (${st.gpu.reason})` : ""}. Using the CPU voice meanwhile.`;
-        const now = h("section", { class: "panel tools-panel" }, h("h2", {}, "Right now"), h("p", {}, h("b", {}, cur.description ?? c.home)), h("p", { class: "hint" }, `Source: ${src[cur.source] ?? cur.source ?? "—"} · engine: ${st.voice ?? st.engine ?? "loading"}`), st.approximate?.length ? h("p", { class: "say-note" }, `This engine can't do: ${st.approximate.join(", ")}`) : null, h("p", { class: "hint" }, gpu), h("div", { class: "mix-row" }, btn("hear-now", "Hear it", () => preview("hear-now", cur.description ?? c.home)), st.session ? btn("clear-session", "Drop the \"for now\" voice", () => vact("clear-session", "set", { scope: "session", description: "default" }, "Back to his usual voice.")) : null));
+        const now = h("section", { class: "panel tools-panel" }, h("h2", {}, "Right now"), h("p", {}, h("b", {}, cur.description ?? c.home)), h("p", { class: "hint" }, `Source: ${src[cur.source] ?? cur.source ?? "—"} · engine: ${st.voice ?? st.engine ?? "loading"}`), st.approximate?.length ? h("p", { class: "say-note" }, `This engine can't do: ${st.approximate.join(", ")}`) : null, h("p", { class: "hint" }, gpu), h("div", { class: "mix-row" }, btn("hear-now", "Hear it", () => preview("hear-now", cur.description ?? c.home)), st.session ? btn("clear-session", "Drop the \"for now\" voice", () => vact("clear-session", "set", { scope: "session", description: "default" }, "Back to her usual voice.")) : null));
         const ta = h("textarea", { class: "say-input", rows: 3, maxlength: 300,
             oninput: (e) => { vd.draft = e.target.value; vd.dirty = true; } });
         ta.value = vd.draft;
@@ -857,14 +857,14 @@ function viewVoice(main) {
             oninput: (e) => { vd.text = e.target.value; } });
         const prefer = h("div", { class: "eng" }, ...[["auto", "Best available"], ["cpu", "CPU voice"], ["gpu", "GPU voice"]].map(([v, l]) => h("label", {}, h("input", { type: "radio", name: "vpref", checked: vd.prefer === v ? true : undefined,
             disabled: v === "gpu" && st.gpu?.state !== "ready" ? true : undefined, onchange: () => { vd.prefer = v; schedule(); } }), ` ${l}`)));
-        const design = h("section", { class: "panel tools-panel" }, h("h2", {}, "Describe a voice"), h("p", { class: "hint" }, "Write it like a casting note: age, pitch, texture, accent, attitude, pace. Character types are fine; real people aren't."), ta, textIn, prefer, h("div", { class: "mix-row" }, btn("try", "Play it", () => preview("try", vd.draft)), btn("home", "Make this his home voice", () => vact("home", "home", { description: vd.draft }, "Saved as his home voice."), "ask-yes"), btn("now", "Use for now", () => vact("now", "set", { scope: "session", description: vd.draft }, "He'll use it until restart."))), vnote ? h("p", { class: "hint" }, vnote) : null, voiceCatErr ? h("p", { class: "say-note" }, voiceCatErr) : null, h("h2", { class: "sub" }, "Starting points"), h("ul", { class: "cands" }, ...c.presets.map((x) => h("li", {}, h("span", { class: "c-note" }, x.name, h("small", {}, x.description)), btn(`p-${x.id}`, "Play", () => preview(`p-${x.id}`, x.description)), h("button", { type: "button", class: "quiet", onclick: () => { vd.draft = x.description; vd.dirty = true; schedule(); } }, "Edit")))));
+        const design = h("section", { class: "panel tools-panel" }, h("h2", {}, "Describe a voice"), h("p", { class: "hint" }, "Write it like a casting note: age, pitch, texture, accent, attitude, pace. Character types are fine; real people aren't."), ta, textIn, prefer, h("div", { class: "mix-row" }, btn("try", "Play it", () => preview("try", vd.draft)), btn("home", "Make this her home voice", () => vact("home", "home", { description: vd.draft }, "Saved as her home voice."), "ask-yes"), btn("now", "Use for now", () => vact("now", "set", { scope: "session", description: vd.draft }, "She'll use it until restart."))), vnote ? h("p", { class: "hint" }, vnote) : null, voiceCatErr ? h("p", { class: "say-note" }, voiceCatErr) : null, h("h2", { class: "sub" }, "Starting points"), h("ul", { class: "cands" }, ...c.presets.map((x) => h("li", {}, h("span", { class: "c-note" }, x.name, h("small", {}, x.description)), btn(`p-${x.id}`, "Play", () => preview(`p-${x.id}`, x.description)), h("button", { type: "button", class: "quiet", onclick: () => { vd.draft = x.description; vd.dirty = true; schedule(); } }, "Edit")))));
         const lock = h("label", { class: "mix-row" }, h("input", { type: "checkbox", checked: c.locked ? undefined : true,
-            onchange: (e) => vact("lock", "lock", { locked: !e.target.checked }, e.target.checked ? "Jason can change his voice." : "Locked to the home voice.") }), " Let Jason change his own voice");
+            onchange: (e) => vact("lock", "lock", { locked: !e.target.checked }, e.target.checked ? "Truly can change her voice." : "Locked to the home voice.") }), " Let Truly change her own voice");
         const hist = (c.history ?? []);
-        const history = h("section", { class: "panel tools-panel" }, h("h2", {}, "Home voice and Jason's changes"), h("p", {}, "Home: ", h("b", {}, c.home)), lock, h("p", { class: "hint" }, "Ask him in chat (\"talk with a London accent\", \"deeper\", \"just for this answer, whisper\"). Permanent changes land here."), hist.length ? h("ul", { class: "tools-list" }, ...hist.map((v, i) => h("li", {}, h("span", {}, `v${v.version} · ${v.by} · ${String(v.at ?? "").slice(0, 16).replace("T", " ")}`), h("small", {}, v.description || "(back to home voice)"), i === 0 ? h("small", {}, " — current") : btn(`rv-${v.version}`, "Revert", () => vact(`rv-${v.version}`, "revert", { version: v.version }, `Back to version ${v.version}.`)))))
-            : h("p", { class: "hint" }, "He hasn't changed it yet."), hist.length ? btn("rv-0", "Back to home voice", () => vact("rv-0", "revert", { version: 0 }, "Back to the home voice.")) : null, h("h2", { class: "sub" }, "Hands-free"), h("div", { class: "mix-row" }, h("label", {}, h("input", { type: "radio", name: "lf", checked: voice.state.listenFor === "all" ? true : undefined,
+        const history = h("section", { class: "panel tools-panel" }, h("h2", {}, "Home voice and Truly's changes"), h("p", {}, "Home: ", h("b", {}, c.home)), lock, h("p", { class: "hint" }, "Ask her in chat (\"talk with a London accent\", \"deeper\", \"just for this answer, whisper\"). Permanent changes land here."), hist.length ? h("ul", { class: "tools-list" }, ...hist.map((v, i) => h("li", {}, h("span", {}, `v${v.version} · ${v.by} · ${String(v.at ?? "").slice(0, 16).replace("T", " ")}`), h("small", {}, v.description || "(back to home voice)"), i === 0 ? h("small", {}, " — current") : btn(`rv-${v.version}`, "Revert", () => vact(`rv-${v.version}`, "revert", { version: v.version }, `Back to version ${v.version}.`)))))
+            : h("p", { class: "hint" }, "She hasn't changed it yet."), hist.length ? btn("rv-0", "Back to home voice", () => vact("rv-0", "revert", { version: 0 }, "Back to the home voice.")) : null, h("h2", { class: "sub" }, "Hands-free"), h("div", { class: "mix-row" }, h("label", {}, h("input", { type: "radio", name: "lf", checked: voice.state.listenFor === "all" ? true : undefined,
             onchange: () => voice.setListenFor("all") }), " Answer everything it hears"), h("label", {}, h("input", { type: "radio", name: "lf", checked: voice.state.listenFor === "name" ? true : undefined,
-            onchange: () => voice.setListenFor("name") }), " Only when I start with \"Jason\"")));
+            onchange: () => voice.setListenFor("name") }), " Only when I start with \"Truly\"")));
         return h("div", { class: "tools-grid" }, now, design, history);
     });
 }
@@ -906,7 +906,7 @@ function wireStop() {
     const btn = $("#stop");
     btn.addEventListener("click", async () => {
         if (!stopArmed) {
-            btn.textContent = "Click again to stop Jason";
+            btn.textContent = "Click again to stop Truly";
             btn.classList.add("armed");
             stopArmed = window.setTimeout(() => { stopArmed = 0; btn.textContent = "Stop"; btn.classList.remove("armed"); }, 3000);
             return;
