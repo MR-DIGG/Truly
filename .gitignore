@@ -27,3 +27,4 @@ dist/
 smoke-pylib/
 packaging/truly_version.py
 packaging/version_info.txt
+.tmp/

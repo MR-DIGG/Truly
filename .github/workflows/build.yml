@@ -15,6 +15,7 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
 
+
 jobs:
   build:
     runs-on: windows-latest
@@ -29,7 +30,14 @@ jobs:
           python-version: "3.12"    # same as runtime/python, so runtime/pylib's sherpa-onnx loads inside the exe
 
       - name: Run the tests
-        run: python -m unittest discover -s tests
+        # The runner's default temp folder is under AppData (on Jason's deny list) and uses a short 8.3 name,
+        # so tests that make a fake home folder there would be refused. Use a plain folder instead.
+        shell: pwsh
+        run: |
+          $t = Join-Path $env:GITHUB_WORKSPACE ".tmp"
+          New-Item -ItemType Directory -Force $t | Out-Null
+          $env:TEMP = $t; $env:TMP = $t
+          python -m unittest discover -s tests
 
       - name: Build Truly.exe
         run: |
