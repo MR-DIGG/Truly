@@ -10,7 +10,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]  # .../Jason
+# The app folder. Truly.exe sets JASON_ROOT to the folder it sits in (its own code is unpacked to a temp
+# folder, so __file__ would point there); running from source, it's three levels above this file.
+PROJECT_ROOT = (Path(os.environ["JASON_ROOT"]).resolve() if os.environ.get("JASON_ROOT")
+                else Path(__file__).resolve().parents[3])
 
 
 @dataclass

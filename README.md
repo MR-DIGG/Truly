@@ -6,12 +6,32 @@ This folder holds the design framework and the Phase 1 build: the event spine, t
 
 > Status: **Phase 2 built 2026-10-21**: Jason talks, thinks in visible stages, remembers, and edits his own persona (57 tests passing). Start at `REMAINDER.md`.
 
-## Running Jason
+## Running Jason (Truly.exe)
 
-1. **Once:** double-click `install-jason.cmd`. Stage 1 is a portable Python (about 11 MB). Stage 2 is Jason's brain: the llama.cpp runtime and two models, about 11.5 GB, each checked against its published checksum. This is the only time anything touches the internet.
-2. **Every time:** double-click `start-jason.cmd`. The dashboard opens at http://127.0.0.1:7341. Type to Jason in the box at the top and watch him think below it. Or use a terminal: `runtime\python\python.exe -m jason.chat`.
-3. **Stop:** `stop-jason.cmd`, Ctrl+C in the core window, or the **Stop** button in the dashboard. **Emergency stop:** `kill-jason.cmd`.
-4. **Tests:** `run-tests.cmd`. **Measure the brain:** `benchmark-jason.cmd` (stop Jason first).
+Jason ships as **Truly.exe**, one file built automatically by GitHub from this repository (ADR-0015).
+The app folder on Ian's PC holds `Truly.exe` next to Jason's models, runtimes and data:
+
+```
+Truly/                 ← the app folder
+├── Truly.exe          ← double-click to start; the dashboard opens at http://127.0.0.1:7341
+├── config/            ← jason.toml, policy.toml (written with defaults on first run if missing)
+├── persona/           ← living.md (Jason's own notes) and voice.md
+├── models/ runtime/   ← model weights, llama.cpp, portable Python, sherpa-onnx (from the installer)
+├── data/ workspace/   ← his memory, logs and traces; his scratch space
+├── install-jason.cmd + tools/install.ps1   ← downloads models and runtimes (the only network use)
+└── old-source/        ← the folder's pre-GitHub source and backups, kept, never deleted
+```
+
+1. **Once:** `install-jason.cmd` downloads the portable Python, llama.cpp and the models, each checked against its published checksum.
+2. **Every time:** double-click `Truly.exe`. Type to Jason in the dashboard, or run `Truly.exe --chat` in a terminal.
+3. **Stop:** the dashboard's **Stop** button, Ctrl+C or closing the Truly window, or `Truly.exe --stop`. **Emergency stop:** `Truly.exe --kill`.
+4. **Check an install:** `Truly.exe --selfcheck`.
+
+### Building and updating
+
+- Every push to `main` runs `.github/workflows/build.yml` on Windows: the unit tests, the PyInstaller build (`packaging/truly.spec`), and a start-up test (`packaging/smoke_test.py`: the exe boots in an empty folder, serves the dashboard and chat, loads the voice library, and stops cleanly). If all pass, the exe is published as the latest GitHub release.
+- To update Ian's PC, put the newest release's `Truly.exe` into the app folder (Jason must be stopped first).
+- From source (development): `python packaging/truly_main.py` starts Jason the same way; `python -m unittest discover -s tests` runs the tests.
 
 ## The one-paragraph pitch
 

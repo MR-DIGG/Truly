@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,7 +37,11 @@ FIXTURES = ["morning", "where's the readme for this project", "and the second on
 
 def core_persona(root: Path) -> str:
     """Extract §1a Core from the voice contract (Ian-owned)."""
-    text = (root / "docs" / "02-layers" / "voice-contract.md").read_text(encoding="utf-8")
+    path = root / "docs" / "02-layers" / "voice-contract.md"
+    if not path.exists():  # Truly.exe carries its own copy (packaging/truly.spec)
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "docs" / "02-layers" / "voice-contract.md"
+        path = bundled if getattr(sys, "frozen", False) and bundled.exists() else path
+    text = path.read_text(encoding="utf-8")
     m = re.search(r"### §1a Core \(fixed\)\s*\n(.+?)\n### ", text, re.S)
     return m.group(1).strip() if m else ""
 

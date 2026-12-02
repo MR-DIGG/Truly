@@ -20,7 +20,11 @@ BLOCK_MARK = "JASON-SANDBOX-BLOCKED: "
 def python_exe(root: Path) -> str:
     """Jason's portable Python on Windows (ADR-0009); whatever runs the core otherwise (tests)."""
     portable = Path(root) / "runtime" / "python" / "python.exe"
-    return str(portable) if os.name == "nt" and portable.exists() else sys.executable
+    if os.name == "nt" and portable.exists():
+        return str(portable)
+    if getattr(sys, "frozen", False):  # inside Truly.exe, sys.executable is Truly.exe itself, not a Python
+        raise ToolError("scripts need Jason's portable Python in runtime/python; run install-jason.cmd")
+    return sys.executable
 
 
 def run_sandboxed(code: str, ctx: ToolCtx, timeout_s=None) -> tuple[str, str]:

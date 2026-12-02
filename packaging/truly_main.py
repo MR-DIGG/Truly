@@ -1,0 +1,250 @@
+"""Truly.exe — the one-file launcher for Jason (built by packaging/truly.spec).
+
+Double-click Truly.exe and it does what start-jason.cmd used to do:
+  - starts the dashboard backend (L6) as a second, windowless copy of itself, and opens the dashboard;
+  - runs the core (L0-L5, L7) in this window. Ctrl+C, the dashboard's Stop button, or closing the window stops it.
+
+Everything it reads and writes lives in the folder Truly.exe sits in (ADR-0009): config/, persona/, models/,
+runtime/, data/, workspace/. The program code itself is inside the exe. On first run it writes the default
+config and persona files if they're missing; it never overwrites one that exists.
+
+    Truly.exe              start Jason (the normal double-click)
+    Truly.exe --chat       talk to a running Jason from this terminal
+    Truly.exe --stop       clean stop of a running Jason
+    Truly.exe --kill       emergency stop (L7 kill switch; the dashboard stays open)
+    Truly.exe --selfcheck  check the exe and this folder, then exit (used by the build's start-up test)
+    Truly.exe --version
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+FROZEN = getattr(sys, "frozen", False)
+HERE = Path(__file__).resolve().parent
+BUNDLE = Path(getattr(sys, "_MEIPASS", HERE.parent))          # where the bundled code and assets are
+ROOT = Path(sys.executable).resolve().parent if FROZEN else HERE.parent   # the app folder
+
+if not FROZEN:  # running from source: python packaging/truly_main.py
+    for sub in ("core", "observe"):
+        if str(HERE.parent / sub) not in sys.path:
+            sys.path.insert(0, str(HERE.parent / sub))
+
+os.environ["JASON_ROOT"] = str(ROOT)
+os.environ.setdefault("PYTHONUTF8", "1")
+
+DEFAULTS = {  # app-folder file -> bundled default (source layout paths when not frozen)
+    "config/jason.toml": "defaults/config/jason.toml" if FROZEN else "config/jason.toml",
+    "config/policy.toml": "defaults/config/policy.toml" if FROZEN else "config/policy.toml",
+    "persona/living.md": "defaults/persona/living.md" if FROZEN else "persona/living.md",
+}
+
+
+def version() -> str:
+    try:
+        from truly_version import VERSION  # written by the build
+        return VERSION
+    except ImportError:
+        return "dev"
+
+
+def say(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def seed_defaults() -> list[str]:
+    written = []
+    for rel, src in DEFAULTS.items():
+        dest, source = ROOT / rel, BUNDLE / src
+        if not dest.exists() and source.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+            written.append(rel)
+    return written
+
+
+def self_cmd(*args: str) -> list[str]:
+    return [sys.executable, *args] if FROZEN else [sys.executable, str(Path(__file__).resolve()), *args]
+
+
+def observe_port() -> int:
+    from jason.l0_runtime.config import load
+    return load().observe_port
+
+
+def already_running(port: int) -> bool:
+    import http.client
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
+        conn.request("GET", "/api/status")
+        ok = conn.getresponse().status == 200
+        conn.close()
+        return ok
+    except OSError:
+        return False
+
+
+def set_title(title: str) -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW(title)
+        except Exception:  # noqa: BLE001  (cosmetic only)
+            pass
+
+
+def start() -> int:
+    set_title("Truly")
+    say(f"Truly {version()}  -  folder: {ROOT}")
+    for rel in seed_defaults():
+        say(f"  wrote default {rel}")
+    port = observe_port()
+    open_browser = os.environ.get("TRULY_NO_BROWSER") != "1"
+    if already_running(port):
+        say("Truly is already running. Opening the dashboard.")
+        if open_browser:
+            import webbrowser
+            webbrowser.open(f"http://127.0.0.1:{port}/")
+        return 0
+
+    from jason.l0_runtime import winjob
+    logs = ROOT / "data" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    obs_log = open(logs / "observe.log", "ab")
+    args = ["--observe"] + (["--open"] if open_browser else [])
+    flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+    observe = subprocess.Popen(self_cmd(*args), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=obs_log,
+                               stderr=subprocess.STDOUT, creationflags=flags)
+    job = winjob.make_job()          # kill-on-close: the dashboard never outlives this window
+    winjob.assign(job, observe)
+
+    from jason.l0_runtime.host import Host
+    kill = ROOT / "data" / "KILL"
+    code = 0
+    try:
+        host = Host().boot()
+        say(f"Jason is running (brain: {host.brain_mode}). Dashboard: http://127.0.0.1:{port}/")
+        say("To stop: the Stop button in the dashboard, Ctrl+C here, or close this window.")
+        host.run_until_stopped()
+    except Exception:  # noqa: BLE001
+        code = 1
+        text = traceback.format_exc()
+        (logs / "truly-crash.log").open("a", encoding="utf-8").write(time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n")
+        say(text)
+        say("Jason stopped because of an error (saved in data/logs/truly-crash.log). The dashboard stays open.")
+        wait_for_enter()
+    else:
+        if kill.exists():
+            say("Emergency stop. The dashboard stays open so you can see what was happening.")
+            wait_for_enter()
+    finally:
+        if observe.poll() is None:
+            observe.terminate()
+            try:
+                observe.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                observe.kill()
+        winjob.close(job) if job is not None else None
+        obs_log.close()
+    say("Truly stopped.")
+    return code
+
+
+def wait_for_enter() -> None:
+    if not sys.stdin or not sys.stdin.isatty():
+        return
+    try:
+        input("Press Enter to close. ")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def sentinel(name: str) -> int:
+    data = ROOT / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / name).write_text("Truly.exe", encoding="utf-8")
+    say("Emergency stop sent." if name == "KILL" else "Stop sent. Jason will close in a moment.")
+    return 0
+
+
+def selfcheck() -> int:
+    """Checks that everything inside the exe is where the code expects it, and that this folder works."""
+    problems: list[str] = []
+    say(f"Truly {version()} on Python {sys.version.split()[0]}")
+    say(f"app folder: {ROOT}")
+    import jason.l3_brain as brain
+    import jason.l4_action.sandbox as sandbox
+    import jason_observe.api as api
+    from jason.l0_runtime.config import load
+    from jason.l5_expression.persona import core_persona
+    from jason.voice import qwen
+    checks = {
+        "brain prompts": brain.PROMPTS / "base.md",
+        "dashboard": api.STATIC / "index.html",
+        "dashboard script": api.STATIC / "js" / "main.js",
+        "script sandbox": sandbox.BOOT,
+        "GPU voice worker": Path(qwen.__file__).with_name("qwen_worker.py"),
+    }
+    for label, path in checks.items():
+        ok = path.exists()
+        say(f"  {'ok ' if ok else 'BAD'} {label}: {path}")
+        if not ok:
+            problems.append(label)
+    if not core_persona(ROOT):
+        problems.append("core persona")
+        say("  BAD core persona (voice-contract.md §1a) is empty")
+    else:
+        say("  ok  core persona")
+    cfg = load()
+    if cfg.root != ROOT:
+        problems.append("app folder")
+        say(f"  BAD config root is {cfg.root}")
+    else:
+        say(f"  ok  config ({', '.join(cfg.sources)})")
+    if (ROOT / "runtime" / "pylib" / "sherpa_onnx").is_dir():
+        try:
+            from jason.voice import load_sherpa
+            mod = load_sherpa(ROOT)
+            say(f"  ok  voice library {getattr(mod, '__version__', '')}".rstrip())
+        except Exception as exc:  # noqa: BLE001
+            problems.append("voice library")
+            say(f"  BAD voice library: {exc}")
+    else:
+        say("  --  voice library not installed in this folder (skipped)")
+    say("All good." if not problems else "Problems: " + ", ".join(problems))
+    return 1 if problems else 0
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[0] if argv else ""
+    if cmd == "--observe":
+        from jason_observe.__main__ import main as observe_main
+        sys.argv = ["jason_observe", *argv[1:]]
+        observe_main()
+        return 0
+    if cmd == "--chat":
+        from jason.chat import main as chat_main
+        sys.argv = ["jason.chat", *argv[1:]]
+        return chat_main() or 0
+    if cmd == "--stop":
+        return sentinel("STOP")
+    if cmd == "--kill":
+        return sentinel("KILL")
+    if cmd == "--selfcheck":
+        return selfcheck()
+    if cmd == "--version":
+        say(version())
+        return 0
+    if cmd in ("-h", "--help", "/?"):
+        say(__doc__)
+        return 0
+    return start()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

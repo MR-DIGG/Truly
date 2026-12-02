@@ -342,7 +342,7 @@ $VgPy = Join-Path $VgDir "python\python.exe"
 if (Select-String -Path $voiceInstalled -Pattern '^\[tts\.qwen\]' -Quiet) {
   Say "Stage 4: the GPU voice is installed. Remove the [tts.qwen] section of models\voice\installed.toml to reinstall." "DarkGray"
   Say ""
-  Say "All set. Start Jason with start-jason.cmd." "Green"
+  Say "All set. Start Jason with Truly.exe." "Green"
   exit 0
 }
 Say ""
@@ -431,5 +431,5 @@ if ((Test-Path $installed) -and -not (Select-String -Path $installed -Pattern '^
 }
 
 Say ""
-Say "The GPU voice is installed. Start Jason with start-jason.cmd; the dashboard's Voice tab shows it loading." "Green"
+Say "The GPU voice is installed. Start Jason with Truly.exe; the dashboard's Voice tab shows it loading." "Green"
 Say 'Then describe his voice there, or just ask him in chat ("talk with a London accent").' "Green"

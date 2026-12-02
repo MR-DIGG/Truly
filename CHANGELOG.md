@@ -2,6 +2,14 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-02
+
+- **Jason ships as Truly.exe, built by GitHub (ADR-0015).** The source now lives in the GitHub repo MR-DIGG/Truly (main branch); Ian's settings, logs, shortcuts, backups, data, models and runtimes stay out of it (`.gitignore`).
+  - `packaging/truly_main.py` is the launcher: it starts the dashboard backend as a windowless copy of itself (in a kill-on-close job) and runs the core in its own window, like `start-jason.cmd` did. `--chat`, `--stop`, `--kill`, `--selfcheck`, `--version`. A second double-click just opens the dashboard.
+  - The app folder is the folder Truly.exe sits in: the launcher sets `JASON_ROOT`, which `l0_runtime/config.py` now honours. Default `config/*.toml` and `persona/living.md` are written on first run if missing, never overwritten.
+  - The core persona falls back to the copy of `voice-contract.md` inside the exe when the app folder has no `docs/`. The script sandbox refuses clearly (instead of misfiring) if the portable Python is missing inside the exe.
+  - `.github/workflows/build.yml`: tests, PyInstaller build with the Truly icon, start-up test (`packaging/smoke_test.py`), then a GitHub release per build.
+
 ## 2026-10-22
 
 - **Jason directs and changes his own voice (ADR-0014; Phase 4b started).** Ian: "it doesn't feel how I want it to… let Jason manipulate his own voice."
