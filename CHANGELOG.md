@@ -4,6 +4,10 @@ All notable changes to the Jason design. Newest first.
 
 ## 2026-12-02
 
+- **Jason is now Truly (she/her), and the dashboard is high contrast (ADR-0016).** Ian: "Jason is no more, Truly is our new assistant and she is great. I'm thinking something more high contrast."
+  - Core persona (§1a), base prompt v7 and reason_fast v6 say Truly, she/her; the wake word is "Truly"; dashboard, console, pop-up and installer text say Truly. Default voice is a woman's with the same character; voice presets updated. Code package names, capability ids and events keep "jason".
+  - New dashboard look: black and white with a yellow accent (blue in light mode), bold sans type, thicker lines, AAA text contrast, Windows High Contrast support. Fixed the Voice tab's broken "Starting points" layout. New icon to match.
+
 - **Jason ships as Truly.exe, built by GitHub (ADR-0015).** The source now lives in the GitHub repo MR-DIGG/Truly (main branch); Ian's settings, logs, shortcuts, backups, data, models and runtimes stay out of it (`.gitignore`).
   - `packaging/truly_main.py` is the launcher: it starts the dashboard backend as a windowless copy of itself (in a kill-on-close job) and runs the core in its own window, like `start-jason.cmd` did. `--chat`, `--stop`, `--kill`, `--selfcheck`, `--version`. A second double-click just opens the dashboard.
   - The app folder is the folder Truly.exe sits in: the launcher sets `JASON_ROOT`, which `l0_runtime/config.py` now honours. Default `config/*.toml` and `persona/living.md` are written on first run if missing, never overwritten.
