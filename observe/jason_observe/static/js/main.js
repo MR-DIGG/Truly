@@ -1,0 +1,975 @@
+// Jason dashboard (L6). Hash routes: #/ now, #/traces, #/trace/<id>, #/events, #/tools, #/voice
+import { api, stream } from "./api.js";
+import { buildPipeline, fmtMs } from "./model.js";
+import { renderPipeline } from "./pipeline.js";
+import { Voice } from "./voice.js";
+const $ = (sel, root = document) => root.querySelector(sel);
+const h = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null || v === false)
+            continue;
+        if (k.startsWith("on"))
+            n.addEventListener(k.slice(2), v);
+        else if (k === "class")
+            n.className = v;
+        else
+            n.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const k of kids)
+        if (k !== null && k !== undefined)
+            n.append(k);
+    return n;
+};
+// ------------------------------------------------------------------ state
+const byRequest = new Map();
+const order = []; // request ids, oldest → newest
+const firehose = [];
+let status = null;
+let metrics = null;
+let connected = false;
+let following = true;
+let pinned = null; // request id shown on Now when not following
+let selected = null;
+let firehosePaused = false;
+let firehoseFilter = "";
+let traceRows = [];
+let traceQuery = "";
+let replay = null;
+// ---- conversation (the chat channel lives in the core on :7342; the dashboard talks to it directly)
+const CHANNEL = `${location.protocol}//${location.hostname}:7342`;
+const replies = new Map();
+let channelUp = false;
+let draftText = "";
+let sending = false;
+const asks = new Map();
+const notices = [];
+let toolsData = null;
+// voice (ADR-0012): created after `schedule` exists, see below
+let toolsError = "";
+function connectChannel() {
+    const es = new EventSource(`${CHANNEL}/v1/stream?thread_id=main`);
+    es.onopen = () => { channelUp = true; schedule(); };
+    es.onerror = () => { channelUp = false; es.close(); schedule(); setTimeout(connectChannel, 2000); };
+    es.onmessage = (m) => {
+        let msg;
+        try {
+            msg = JSON.parse(m.data);
+        }
+        catch {
+            return;
+        }
+        if (msg.type === "reminder") {
+            remind(msg.reminder_id ?? String(Date.now()), msg.text);
+            return;
+        }
+        if (msg.type === "voice_change") {
+            if (location.hash.startsWith("#/voice"))
+                loadVoiceCat();
+            return;
+        }
+        if (msg.type === "ask") {
+            asks.set(msg.tool_request_id, { tid: msg.tool_request_id, rid: msg.request_id, prompt: msg.prompt,
+                options: msg.options ?? ["once", "deny"], answering: false });
+            if (document.hidden)
+                notify("Jason needs a yes or no", msg.prompt);
+        }
+        if (msg.type === "answered")
+            asks.delete(msg.tool_request_id);
+        const rid = msg.request_id;
+        if (!rid) {
+            schedule();
+            return;
+        }
+        const r = replies.get(rid) ?? { text: "", done: false, stage: "listening", detail: "", error: false };
+        if (msg.type === "user") {
+            r.stage = "listening";
+            following = true;
+            pinned = null;
+            selected = null;
+        }
+        if (msg.type === "status") {
+            r.stage = msg.stage ?? r.stage;
+            // each status replaces the last one's detail; nothing carries over between stages
+            r.detail = msg.text ?? msg.step ?? (msg.steps ? msg.steps.join("; ") : "");
+        }
+        // msg.sep is the whitespace before this sentence (" ", "\n" or "\n\n"), so lists and code keep their lines
+        if (msg.type === "delta")
+            r.text = r.text ? `${r.text}${msg.sep ?? " "}${msg.text}` : msg.text;
+        if (msg.type === "done") {
+            for (const [k, a] of asks)
+                if (a.rid === rid)
+                    asks.delete(k);
+            r.done = true;
+            r.error = !!msg.error || !!msg.cancelled;
+            r.path = msg.path;
+            r.ms = msg.ms;
+            if (!r.text || r.error)
+                r.text = msg.text ?? r.text;
+        }
+        replies.set(rid, r);
+        if (replies.size > 60)
+            replies.delete(replies.keys().next().value);
+        schedule();
+    };
+}
+function notify(title, body) {
+    try {
+        if ("Notification" in window && Notification.permission === "granted")
+            new Notification(title, { body, tag: "jason" });
+    }
+    catch { /* notifications are a nicety */ }
+}
+function chime() {
+    try {
+        const ctx = new AudioContext();
+        [660, 880].forEach((f, i) => {
+            const o = ctx.createOscillator(), g = ctx.createGain();
+            o.frequency.value = f;
+            o.connect(g);
+            g.connect(ctx.destination);
+            const t0 = ctx.currentTime + i * 0.18;
+            g.gain.setValueAtTime(0.0001, t0);
+            g.gain.exponentialRampToValueAtTime(0.15, t0 + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+            o.start(t0);
+            o.stop(t0 + 0.4);
+        });
+    }
+    catch { /* no audio */ }
+}
+function remind(id, text) {
+    if (notices.some((n) => n.id === id))
+        return;
+    notices.push({ id, text, at: Date.now() });
+    notify("Jason", text);
+    chime();
+    schedule();
+}
+async function answerAsk(a, answer) {
+    a.answering = true;
+    schedule();
+    try {
+        const r = await fetch(`${CHANNEL}/v1/answer`, { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tool_request_id: a.tid, answer }) });
+        if (r.ok || r.status === 409)
+            asks.delete(a.tid); // 409: already answered or timed out
+    }
+    catch { /* channel down */ }
+    a.answering = false;
+    schedule();
+}
+const ANSWER_LABELS = { once: "Yes, this once", session: "Yes, until restart", standing: "Always", deny: "No" };
+function askingSig() {
+    return [...asks.values()].map((a) => `${a.tid}${a.answering}`).join(",") + "|" + notices.map((n) => n.id).join(",");
+}
+function askingCard() {
+    const kids = [];
+    for (const n of notices) {
+        kids.push(h("div", { class: "notice", role: "alert" }, h("strong", {}, "⏰ "), n.text, h("button", { class: "quiet", type: "button", onclick: () => { notices.splice(notices.indexOf(n), 1); schedule(); } }, "Dismiss")));
+    }
+    const a = [...asks.values()][0];
+    if (a) {
+        const btns = ["once", "session", "standing", "deny"].filter((o) => a.options.includes(o)).map((o) => h("button", { type: "button", class: o === "deny" ? "ask-no" : o === "once" ? "ask-yes" : "quiet",
+            disabled: a.answering, onclick: () => answerAsk(a, o) }, ANSWER_LABELS[o]));
+        kids.push(h("div", { class: "asking", role: "alertdialog", "aria-label": "Jason is asking permission" }, h("p", { class: "ask-q" }, h("strong", {}, "Jason is asking: "), a.prompt), h("div", { class: "ask-btns" }, ...btns), h("p", { class: "asking-note" }, "Or type yes, no, or always in the box.")));
+    }
+    return kids.length ? h("div", { class: "asking-stack" }, ...kids) : null;
+}
+async function sendToJason(text) {
+    if (!text.trim() || sending)
+        return;
+    sending = true;
+    schedule();
+    try {
+        if ("Notification" in window && Notification.permission === "default")
+            Notification.requestPermission();
+    }
+    catch { /* */ }
+    try {
+        const r = await fetch(`${CHANNEL}/v1/say`, { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, thread_id: "main" }) });
+        if (r.ok) {
+            draftText = "";
+            following = true;
+            pinned = null;
+            selected = null;
+        }
+    }
+    catch { /* channel down: the composer says so */ }
+    sending = false;
+    schedule();
+}
+const STAGE_WORDS = {
+    listening: "Reading that", route: "Deciding how hard to think", plan: "Planning", reason: "Working through it",
+    draft: "Writing the answer", critique: "Checking the draft", revise: "Fixing the draft", escalate: "Thinking it through properly",
+    act: "Working on it", waiting: "Waiting for you",
+};
+function addEvent(e) {
+    firehose.push(e);
+    if (firehose.length > 600)
+        firehose.splice(0, firehose.length - 600);
+    const rid = e.request_id;
+    if (!rid || e.layer === "L6")
+        return;
+    let list = byRequest.get(rid);
+    if (!list) {
+        list = [];
+        byRequest.set(rid, list);
+        order.push(rid);
+        if (order.length > 40)
+            byRequest.delete(order.shift());
+    }
+    if (!list.some((x) => x.id === e.id))
+        list.push(e);
+}
+let frame = 0;
+function schedule() {
+    if (frame)
+        return;
+    frame = requestAnimationFrame(() => { frame = 0; render(); });
+}
+const voice = new Voice(CHANNEL, () => schedule());
+async function pollVoice() {
+    try {
+        voice.setServer(await (await fetch(`${CHANNEL}/v1/voice/status`)).json());
+    }
+    catch {
+        voice.setServer(undefined);
+    }
+}
+// ------------------------------------------------------------------ helpers
+function ago(ts) {
+    if (!ts)
+        return "no events yet";
+    const s = Math.max(0, (Date.now() - Date.parse(ts)) / 1000);
+    if (s < 2)
+        return "just now";
+    if (s < 60)
+        return `${Math.round(s)} s ago`;
+    if (s < 3600)
+        return `${Math.round(s / 60)} min ago`;
+    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+const clock = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const classLabel = (c) => (c ?? "").replace(/_/g, " ");
+const HEALTH_WORD = { ok: "working", idle: "quiet", warn: "warning", error: "error", down: "stopped" };
+// ------------------------------------------------------------------ in-place updates
+// The page is split into named slots. A slot is only rebuilt when its signature (a string of
+// everything it shows) changes, and always synchronously, so nothing ever blinks out for a frame.
+const sigs = new Map();
+function ensureView(main, name, ids) {
+    if (main.dataset.view === name)
+        return;
+    main.dataset.view = name;
+    sigs.clear();
+    main.replaceChildren(...ids.map((id) => h("div", { "data-slot": id })));
+}
+function slotEl(main, id) {
+    return main.querySelector(`[data-slot="${id}"]`);
+}
+function patch(main, id, sig, build) {
+    if (sigs.get(id) === sig)
+        return;
+    sigs.set(id, sig);
+    const out = build();
+    const nodes = (Array.isArray(out) ? out : [out]).filter((n) => n !== null);
+    slotEl(main, id).replaceChildren(...nodes);
+}
+// ------------------------------------------------------------------ chrome
+let headerSig = "";
+function renderHeader() {
+    const hw = status?.hardware ?? {};
+    const right = $("#sys");
+    const gpu = hw.gpu_name ? `${hw.gpu_name.replace("NVIDIA GeForce ", "")}${hw.vram_gb ? `, ${Math.round(hw.vram_gb)} GB` : ""}` : "no GPU detected";
+    const du = status?.data_usage; // L6 retention (ADR-0013 §9): Jason's data/ against its cap
+    const sig = [gpu, hw.profile, hw.disk_free_gb, status?.egress_blocked, status?.disk_low ? 1 : 0, connected, status?.core_down,
+        du ? Math.round(du.pct) : "",
+        location.hash.split("/")[1] || "", status?.config?.fake_brain].join("|");
+    if (sig === headerSig)
+        return;
+    headerSig = sig;
+    right.replaceChildren(h("span", { class: "sys-item", title: `Hardware profile ${hw.profile ?? "?"}${hw.min_cuda ? `; needs CUDA ${hw.min_cuda}+` : ""}` }, h("span", { class: "sys-k" }, "GPU "), gpu), h("span", { class: `sys-item ${status && status.egress_blocked ? "warn" : ""}`,
+        title: "Jason blocks every connection that leaves this PC (ADR-0009)" }, h("span", { class: "sys-k" }, "Network "), status && status.egress_blocked ? `offline, ${status.egress_blocked} blocked` : "offline"), h("span", { class: `sys-item ${status?.disk_low ? "warn" : ""}` }, h("span", { class: "sys-k" }, "Disk "), hw.disk_free_gb !== undefined ? `${Math.round(hw.disk_free_gb)} GB free` : "…"), du ? h("span", { class: `sys-item ${du.pct >= 80 ? "warn" : ""}`,
+        title: "Jason's own data folder. Over the cap, the oldest traces are pruned; memory and the audit log never are." }, h("span", { class: "sys-k" }, "Data "), `${(du.used_bytes / 1024 ** 3).toFixed(1)} of ${Math.round(du.cap_bytes / 1024 ** 3)} GB`) : "", h("span", { class: `sys-item conn ${connected ? "on" : "off"}` }, connected ? (status?.core_down ? "Jason stopped" : "Live") : "Reconnecting"));
+    const route = location.hash.split("/")[1] || "";
+    document.querySelectorAll("nav a").forEach((a) => {
+        const r = a.dataset.route;
+        a.toggleAttribute("aria-current", r === route || (r === "traces" && route === "trace"));
+    });
+    const fake = $("#fake");
+    const brainMode = status?.brain;
+    fake.hidden = !(brainMode === "fake");
+    fake.textContent = "No model is installed yet, so a stand-in brain is playing pretend requests to show how the dashboard works. Run install-jason.cmd and choose \"Install Jason's brain\".";
+    const stop = $("#stop");
+    stop.hidden = !status || status.core_down;
+}
+// ------------------------------------------------------------------ Now / trace hero
+function currentRequest() {
+    if (!following && pinned)
+        return pinned;
+    const active = status?.active_requests?.map((a) => a.request_id).filter((id) => byRequest.has(id)) ?? [];
+    if (active.length)
+        return active[active.length - 1];
+    return order.length ? order[order.length - 1] : null;
+}
+function heroFor(pipe, live) {
+    const outcomeWord = { active: "thinking", committed: "answered", cancelled: "cancelled", waiting: "waiting for you" };
+    const meta = h("p", { class: "hero-meta" }, h("span", { class: `state-word ${pipe.outcome}` }, outcomeWord[pipe.outcome]), pipe.path ? h("span", {}, `${pipe.path} path`) : null, pipe.requestClass ? h("span", {}, classLabel(pipe.requestClass)) : null, pipe.ttftMs !== null ? h("span", {}, `first words in ${fmtMs(pipe.ttftMs)}`) : null, pipe.totalMs !== null ? h("span", {}, `done in ${fmtMs(pipe.totalMs)}`) : null);
+    const controls = h("div", { class: "hero-controls" });
+    if (live) {
+        controls.append(h("button", { class: `quiet ${following ? "on" : ""}`, onclick: () => { following = true; pinned = null; selected = null; render(); } }, following ? "Following live" : "Follow live"));
+    }
+    else {
+        controls.append(h("button", { class: "quiet", onclick: () => startReplay(pipe.requestId, 1) }, "Replay"), h("button", { class: "quiet", onclick: () => startReplay(pipe.requestId, 4) }, "Replay 4× speed"));
+    }
+    return h("section", { class: "hero" }, h("blockquote", { class: "said" }, pipe.percept || "…"), meta, controls);
+}
+const openArtifacts = new Map(); // "eventId:hash" -> loaded text (null while loading)
+function detailSig(pipe) {
+    const r = replies.get(pipe.requestId);
+    if (!selected && r)
+        return `reply|${r.text.length}|${r.done}|${r.stage}|${r.detail}|${r.error}`;
+    if (!selected)
+        return "answer|" + (pipe.nodes.find((n) => n.stage === "commit")?.summary ?? "");
+    const evs = selected.kind === "tool" ? selected.tool.events : selected.node.events;
+    const key = selected.kind === "tool" ? selected.tool.key : selected.node.key;
+    const summary = selected.kind === "tool" ? selected.tool.summary : selected.node.summary;
+    return `${key}|${evs.length}|${summary}`;
+}
+function detailFor(pipe) {
+    const box = h("section", { class: "detail", "aria-live": "polite" });
+    const live = replies.get(pipe.requestId);
+    if (!selected && live) {
+        const body = h("p", { class: `reply ${live.done ? "" : "streaming"} ${live.error ? "err" : ""}` });
+        if (live.text)
+            body.append(live.text);
+        else
+            body.append(h("span", { class: "reply-stage" }, `${STAGE_WORDS[live.stage] ?? live.stage}${live.detail ? `: ${live.detail}` : ""}`));
+        box.append(h("p", { class: "answer-k" }, "Jason"), body);
+        if (!live.done)
+            box.append(h("p", { class: "hint" }, "Select any step to see exactly what happened in it."));
+        return box;
+    }
+    if (!selected) {
+        const answer = pipe.nodes.find((n) => n.stage === "commit");
+        box.append(h("p", { class: "hint" }, answer ? h("span", {}, h("span", { class: "answer-k" }, "Jason said "), answer.summary)
+            : "Select any step to see exactly what happened in it."));
+        return box;
+    }
+    const evs = selected.kind === "tool" ? selected.tool.events : selected.node.events;
+    const title = selected.kind === "tool" ? `${selected.tool.capability}` : selected.node.label;
+    const summary = selected.kind === "tool" ? `${selected.tool.summary || "running"} — ${selected.tool.scope}` : selected.node.summary;
+    box.append(h("h3", {}, title), h("p", { class: "detail-summary" }, summary));
+    const t0 = evs.length ? Date.parse(evs[0].ts) : 0;
+    const list = h("ol", { class: "ev-list" });
+    for (const e of evs) {
+        const arts = (e.artifacts ?? []).map((a) => {
+            const k = `${e.id}:${a.hash}`;
+            const kind = a.kind.replace("_", " ");
+            const isOpen = openArtifacts.has(k);
+            const pre = h("pre", { class: "artifact", hidden: !isOpen }, openArtifacts.get(k) ?? "");
+            const btn = h("button", { class: "link", "aria-expanded": String(isOpen), onclick: async () => {
+                    if (openArtifacts.has(k)) {
+                        openArtifacts.delete(k);
+                        pre.hidden = true;
+                    }
+                    else {
+                        openArtifacts.set(k, null);
+                        pre.hidden = false;
+                        const text = await api.artifact(a.hash);
+                        if (openArtifacts.has(k)) {
+                            openArtifacts.set(k, text);
+                            pre.textContent = text;
+                        }
+                    }
+                    btn.textContent = pre.hidden ? `Show ${kind}` : `Hide ${kind}`;
+                    btn.setAttribute("aria-expanded", String(!pre.hidden));
+                } }, isOpen ? `Hide ${kind}` : `Show ${kind}`);
+            return h("div", { class: "art" }, btn, pre);
+        });
+        list.append(h("li", { class: `lvl-${e.level}` }, h("span", { class: "ev-t" }, `+${fmtMs(Date.parse(e.ts) - t0) || "0 ms"}`), h("span", { class: "ev-type" }, e.type), h("span", { class: "ev-payload" }, compact(e.payload)), ...arts));
+    }
+    box.append(list);
+    return box;
+}
+function compact(p) {
+    const skip = new Set(["request_id", "tool_request_id", "summary"]);
+    return Object.entries(p).filter(([k]) => !skip.has(k)).map(([k, v]) => {
+        let s = typeof v === "string" ? v : JSON.stringify(v);
+        if (s.length > 90)
+            s = s.slice(0, 88) + "…";
+        return `${k.replace(/_/g, " ")}: ${s}`;
+    }).join("   ");
+}
+function threadSig(pipe) {
+    const nodes = pipe.nodes.map((n) => `${n.key}:${n.state}:${n.label}:${n.durationMs === null ? "" : Math.round(n.durationMs / 10)}:` +
+        n.tools.map((t) => `${t.key}${t.state}${t.decision}`).join(","));
+    const sel = selected ? (selected.kind === "tool" ? selected.tool.key : selected.node.key) : "";
+    return `${pipe.requestId}|${nodes.join(";")}|${pipe.loops.map((l) => l.fromKey + l.toKey).join(",")}|${sel}|${following}`;
+}
+function patchThread(main, pipe, live) {
+    const host = slotEl(main, "thread");
+    if (!pipe) {
+        if (sigs.get("thread") !== "none") {
+            sigs.set("thread", "none");
+            host.replaceChildren();
+        }
+        return;
+    }
+    let wrap = host.querySelector(".thread-wrap");
+    if (!wrap) {
+        wrap = h("div", { class: "thread-wrap", tabindex: -1 });
+        host.replaceChildren(wrap);
+        sigs.delete("thread");
+    }
+    const sig = threadSig(pipe);
+    if (sigs.get("thread") === sig)
+        return;
+    sigs.set("thread", sig);
+    const selKey = selected ? (selected.kind === "tool" ? selected.tool.key : selected.node.key) : null;
+    renderPipeline(wrap, pipe, selKey, (s) => {
+        selected = s;
+        if (!location.hash.startsWith("#/trace/")) {
+            following = false;
+            pinned = pipe.requestId;
+        }
+        render();
+    }, live && following);
+}
+function heroSig(pipe, live) {
+    return [pipe.requestId, pipe.percept, pipe.outcome, pipe.path, pipe.requestClass, pipe.ttftMs, pipe.totalMs, live, following].join("|");
+}
+// The chat box is built ONCE and never replaced, so typing is never interrupted: the caret,
+// selection, IME composition and undo history all live in the same <input> for the page's life.
+// Status changes only touch its hint line and enabled state, in place.
+let composerEl = null;
+let sayInput = null;
+let sayButton = null;
+let sayNote = null;
+let vbar = null;
+const vel = {};
+function buildComposer() {
+    sayInput = h("input", { type: "text", class: "say-input", placeholder: "Say something to Jason",
+        "aria-label": "Message to Jason", autocomplete: "off",
+        oninput: (e) => { draftText = e.target.value; } });
+    sayButton = h("button", { type: "submit", class: "say-send" }, "Send");
+    sayNote = h("p", { class: "say-note", hidden: true });
+    const form = h("form", { class: "say", onsubmit: (e) => {
+            e.preventDefault();
+            const text = sayInput.value;
+            if (!text.trim())
+                return;
+            sendToJason(text).then(() => { if (!draftText)
+                sayInput.value = ""; });
+        } }, sayInput, sayButton);
+    composerEl = h("div", { class: "say-wrap" }, form, buildVoiceBar(), sayNote);
+    return composerEl;
+}
+function buildVoiceBar() {
+    const talk = h("button", { type: "button", class: "talk", title: "Hold to talk (or hold Space)",
+        onpointerdown: (e) => { e.preventDefault(); e.target.setPointerCapture?.(e.pointerId); voice.pressTalk(); },
+        onpointerup: () => voice.releaseTalk(), onpointercancel: () => voice.releaseTalk(),
+        onkeydown: (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+            e.preventDefault();
+            voice.pressTalk();
+        } },
+        onkeyup: (e) => { if (e.key === " " || e.key === "Enter")
+            voice.releaseTalk(); } }, "Hold to talk");
+    const mode = h("button", { type: "button", class: "quiet", "aria-pressed": "false",
+        onclick: () => voice.setMode(voice.state.mode === "open" ? "ptt" : "open") }, "Hands-free");
+    const speak = h("select", { class: "speak-sel", "aria-label": "When Jason speaks",
+        onchange: (e) => voice.setSpeak(e.target.value) }, h("option", { value: "voice" }, "Speak replies to voice"), h("option", { value: "all" }, "Speak every reply"), h("option", { value: "off" }, "Silent"));
+    const hush = h("button", { type: "button", class: "quiet", hidden: true, onclick: () => voice.stopPlayback() }, "Stop talking");
+    const live = h("span", { class: "v-live", "aria-live": "polite" });
+    Object.assign(vel, { talk, mode, speak, hush, live });
+    vbar = h("div", { class: "vbar" }, talk, mode, speak, hush, live);
+    return vbar;
+}
+function updateVoiceBar() {
+    if (!vbar)
+        return;
+    const s = voice.state;
+    const ready = s.server === "ready" && s.connected;
+    vbar.hidden = s.server === "off";
+    vel.talk.disabled = !ready || s.mode === "open";
+    vel.talk.classList.toggle("on", s.talking);
+    const label = s.mode === "open" ? (s.hearing ? "Listening…" : "Hands-free on") : s.talking ? "Listening…" : "Hold to talk";
+    if (vel.talk.textContent !== label)
+        vel.talk.textContent = label;
+    vel.mode.disabled = !ready;
+    vel.mode.classList.toggle("on", s.mode === "open");
+    vel.mode.setAttribute("aria-pressed", String(s.mode === "open"));
+    if (vel.speak.value !== s.speak)
+        vel.speak.value = s.speak;
+    vel.hush.hidden = !s.speaking;
+    const text = !ready ? (s.server === "loading" ? "Voice is loading…" : s.server === "unreachable" ? "" : s.reason || "Voice isn't available.")
+        : s.micError || (s.partial ? `“${s.partial}”` : s.caption ? `Jason: ${s.caption}` : s.note);
+    if (vel.live.textContent !== text)
+        vel.live.textContent = text;
+    vel.live.classList.toggle("hearing", !!s.partial);
+}
+function updateComposer() {
+    updateVoiceBar();
+    if (!sayInput || !sayButton || !sayNote)
+        return;
+    const brain = status?.brain;
+    const models = Object.values(status?.models ?? {});
+    const loading = brain === "real" && (!models.length || models.some((m) => m.state !== "ready"));
+    // never disable the input while it has focus: a disabled field drops focus and the caret with it
+    const typing = document.activeElement === sayInput;
+    if (!typing)
+        sayInput.disabled = !channelUp;
+    sayButton.disabled = !channelUp || sending;
+    const label = sending ? "Sending" : "Send";
+    if (sayButton.textContent !== label)
+        sayButton.textContent = label;
+    const note = !channelUp ? "Can't reach Jason's chat. Is start-jason.cmd running?"
+        : brain === "fake" ? "No model installed yet, so Jason can't answer. Run install-jason.cmd and choose \"Install Jason's brain\"."
+            : loading ? "Jason's brain is still loading onto the GPU. You can type now; he'll answer once it's ready."
+                : "";
+    if (sayNote.textContent !== note)
+        sayNote.textContent = note;
+    sayNote.hidden = !note;
+}
+function viewNow(main) {
+    ensureView(main, "now", ["say", "asking", "hero", "thread", "detail", "lower"]);
+    const sayslot = slotEl(main, "say");
+    if (!composerEl)
+        buildComposer();
+    if (composerEl.parentElement !== sayslot)
+        sayslot.replaceChildren(composerEl); // re-attach the same element
+    updateComposer();
+    const rid = currentRequest();
+    patch(main, "asking", askingSig(), askingCard);
+    if (!rid) {
+        patch(main, "hero", `empty|${status?.core_down}`, () => h("section", { class: "empty" }, h("h2", {}, status?.core_down ? "Jason is stopped." : "Waiting for Jason."), h("p", {}, "Start him with start-jason.cmd in the Jason folder. His first request will appear here as it happens.")));
+        patchThread(main, null, true);
+        patch(main, "detail", "none", () => null);
+    }
+    else {
+        const pipe = buildPipeline(rid, byRequest.get(rid) ?? []);
+        if (selected) {
+            const k = selected.node.key;
+            const node = pipe.nodes.find((n) => n.key === k);
+            if (!node)
+                selected = null;
+            else if (selected.kind === "node")
+                selected = { kind: "node", node };
+            else {
+                const tk = selected.tool.key;
+                const tool = node.tools.find((t) => t.key === tk);
+                selected = tool ? { kind: "tool", tool, node } : null;
+            }
+        }
+        patch(main, "hero", heroSig(pipe, true), () => heroFor(pipe, true));
+        patchThread(main, pipe, true);
+        patch(main, "detail", detailSig(pipe), () => detailFor(pipe));
+    }
+    patch(main, "lower", lowerSig(), () => lowerPanels());
+}
+function lowerSig() {
+    const layers = Object.entries(status?.layers ?? {}).map(([k, L]) => `${k}${L.health}${ago(L.last_event_at)}`).join(",");
+    const recent = [...order].reverse().slice(0, 7).map((rid) => {
+        const evs = byRequest.get(rid) ?? [];
+        return `${rid}${evs.length}`;
+    }).join(",");
+    return `${layers}|${JSON.stringify(metrics)}|${recent}`;
+}
+function lowerPanels() {
+    const layers = h("section", { class: "panel layers" }, h("h2", {}, "Layers"));
+    const ul = h("ul", {});
+    for (const [k, L] of Object.entries(status?.layers ?? {})) {
+        ul.append(h("li", { class: `health-${L.health}` }, h("span", { class: "lnum" }, k), h("span", { class: "lname" }, L.name), h("span", { class: "lstate" }, `${HEALTH_WORD[L.health] ?? L.health}, ${ago(L.last_event_at)}`)));
+    }
+    layers.append(ul);
+    const speed = h("section", { class: "panel speed" }, h("h2", {}, "Speed"), h("p", { class: "panel-note" }, "Last 100 answers. Targets: first words ≤ 600 ms on the fast path."));
+    const tbl = h("table", {});
+    tbl.append(h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "First words"), h("th", {}, "Done"), h("th", {}, "Count"))));
+    const tb = h("tbody", {});
+    for (const path of ["fast", "deliberate"]) {
+        const m = metrics?.[path];
+        const ttft95 = m?.ttft_ms.p95 ?? null;
+        const over = path === "fast" && ttft95 !== null && ttft95 > 600;
+        tb.append(h("tr", {}, h("th", { scope: "row" }, path === "fast" ? "Fast" : "Deliberate"), h("td", {}, m?.n ? fmtMs(m.ttft_ms.p50) : "—", m?.n ? h("small", { class: over ? "over" : "" }, ` p95 ${fmtMs(ttft95)}`) : null), h("td", {}, m?.n ? `${fmtMs(m.ttc_ms.p50)}` : "—", m?.n ? h("small", {}, ` p95 ${fmtMs(m.ttc_ms.p95)}`) : null), h("td", {}, String(m?.n ?? 0))));
+    }
+    tbl.append(tb);
+    speed.append(tbl);
+    if (metrics?.escalation_rate !== null && metrics?.escalation_rate !== undefined) {
+        speed.append(h("p", { class: "panel-note" }, `${Math.round(metrics.escalation_rate * 100)}% of fast answers escalated. Healthy range is 3–10%.`));
+    }
+    const recent = h("section", { class: "panel recent" }, h("h2", {}, "Recent"));
+    const rl = h("ul", {});
+    const rows = [...order].reverse().slice(0, 7);
+    for (const rid of rows) {
+        const p = buildPipeline(rid, byRequest.get(rid) ?? []);
+        rl.append(h("li", {}, h("a", { href: `#/trace/${rid}` }, h("span", { class: "r-said" }, p.percept || "…"), h("span", { class: "r-meta" }, p.outcome === "committed" ? fmtMs(p.totalMs) : "thinking"))));
+    }
+    if (!rows.length)
+        rl.append(h("li", { class: "panel-note" }, "Nothing yet."));
+    recent.append(rl, h("a", { href: "#/traces", class: "more" }, "All traces"));
+    return h("div", { class: "lower" }, layers, speed, recent);
+}
+// ------------------------------------------------------------------ Traces
+async function loadTraces() {
+    traceRows = await api.traces(traceQuery);
+    schedule();
+}
+function viewTraces(main) {
+    ensureView(main, "traces", ["head", "table"]);
+    patch(main, "head", "head", () => {
+        const search = h("input", { type: "search", placeholder: "Search what you said or what Jason answered", value: traceQuery,
+            "aria-label": "Search traces", oninput: (ev) => { traceQuery = ev.target.value; loadTraces(); } });
+        return h("section", { class: "page-head" }, h("h1", {}, "Traces"), h("p", {}, "Every request Jason has handled, newest first. Open one to see every step and replay it."), search);
+    });
+    patch(main, "table", JSON.stringify(traceRows.map((t) => [t.request_id, t.outcome, t.event_count])) + traceQuery, () => {
+        const tbl = h("table", { class: "traces" });
+        tbl.append(h("thead", {}, h("tr", {}, ...["When", "You said", "Kind", "Path", "First words", "Done", "Tools", ""].map((t) => h("th", { scope: "col" }, t)))));
+        const tb = h("tbody", {});
+        for (const t of traceRows) {
+            const go = () => { location.hash = `#/trace/${t.request_id}`; };
+            tb.append(h("tr", { tabindex: 0, onclick: go, onkeydown: (e) => { if (e.key === "Enter")
+                    go(); } }, h("td", { class: "num" }, clock(t.started_at)), h("td", { class: "said-cell" }, t.percept ?? "…"), h("td", {}, classLabel(t.request_class)), h("td", {}, t.path ?? ""), h("td", { class: "num" }, fmtMs(t.metrics.ttft_ms)), h("td", { class: "num" }, fmtMs(t.metrics.ttc_ms)), h("td", { class: "num" }, String(t.metrics.tool_calls ?? 0)), h("td", { class: "flags" }, [t.metrics.escalated ? "escalated" : "", t.metrics.revisions ? "revised" : "",
+                t.metrics.errors ? "partial" : "", t.outcome === "waiting_for_user" ? "waiting" : ""].filter(Boolean).join(", "))));
+        }
+        if (!traceRows.length)
+            tb.append(h("tr", {}, h("td", { colspan: 8, class: "panel-note" }, traceQuery ? "No traces match that search." : "No traces yet.")));
+        tbl.append(tb);
+        return h("div", { class: "table-wrap" }, tbl);
+    });
+}
+const loadedTraces = new Set();
+function viewTrace(main, id) {
+    ensureView(main, `trace:${id}`, ["crumb", "hero", "thread", "detail", "replay"]);
+    if (!loadedTraces.has(id)) {
+        loadedTraces.add(id);
+        api.trace(id).then((t) => { for (const e of t.events)
+            addEvent(e); schedule(); })
+            .catch(() => { patch(main, "hero", "missing", () => h("section", { class: "empty" }, h("h2", {}, "That trace isn't here."), h("p", {}, "It may have been removed by the retention cap."))); });
+    }
+    const events = replay && replay.id === id ? replay.shown : byRequest.get(id) ?? [];
+    const pipe = buildPipeline(id, events);
+    if (selected) {
+        const k = selected.node.key;
+        const node = pipe.nodes.find((n) => n.key === k);
+        if (!node)
+            selected = null;
+        else if (selected.kind === "node")
+            selected = { kind: "node", node };
+    }
+    patch(main, "crumb", "crumb", () => h("p", { class: "crumb" }, h("a", { href: "#/traces" }, "Traces")));
+    patch(main, "hero", heroSig(pipe, false), () => heroFor(pipe, false));
+    patchThread(main, pipe, false);
+    patch(main, "detail", detailSig(pipe), () => detailFor(pipe));
+    const rp = replay && replay.id === id ? `Replaying at ${replay.speed}×, ${replay.shown.length} of ${(byRequest.get(id) ?? []).length} events` : "";
+    patch(main, "replay", rp, () => rp ? h("p", { class: "panel-note" }, rp) : null);
+}
+function startReplay(id, speed) {
+    if (replay?.timer)
+        clearTimeout(replay.timer);
+    const all = [...(byRequest.get(id) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1));
+    if (!all.length)
+        return;
+    selected = null;
+    replay = { id, shown: [], timer: null, speed };
+    const t0 = Date.parse(all[0].ts);
+    const startedAt = performance.now();
+    let i = 0;
+    const tick = () => {
+        if (!replay || replay.id !== id)
+            return;
+        const elapsed = (performance.now() - startedAt) * speed;
+        while (i < all.length && Date.parse(all[i].ts) - t0 <= elapsed)
+            replay.shown.push(all[i++]);
+        render();
+        if (i < all.length)
+            replay.timer = window.setTimeout(tick, 50);
+        else {
+            replay.timer = window.setTimeout(() => { replay = null; render(); }, 1200);
+        }
+    };
+    tick();
+}
+// ------------------------------------------------------------------ Events
+function viewEvents(main) {
+    ensureView(main, "events", ["head", "list"]);
+    patch(main, "head", `head|${firehosePaused}`, () => {
+        const prev = document.activeElement;
+        const hadFocus = prev?.getAttribute("aria-label") === "Filter events";
+        const filter = h("input", { type: "search", placeholder: "Filter by type, layer, or text", value: firehoseFilter, "aria-label": "Filter events",
+            oninput: (e) => { firehoseFilter = e.target.value.toLowerCase(); render(); } });
+        if (hadFocus)
+            requestAnimationFrame(() => filter.focus());
+        const pause = h("button", { class: `quiet ${firehosePaused ? "on" : ""}`, onclick: () => { firehosePaused = !firehosePaused; if (firehosePaused)
+                frozen = [...firehose]; render(); } }, firehosePaused ? "Resume" : "Pause");
+        return h("section", { class: "page-head" }, h("h1", {}, "Events"), h("p", {}, "Everything every layer reports, as it happens."), h("div", { class: "row" }, filter, pause));
+    });
+    const src = firehosePaused ? frozen : firehose;
+    const rows = src.filter((e) => !firehoseFilter || `${e.type} ${e.layer} ${JSON.stringify(e.payload)}`.toLowerCase().includes(firehoseFilter))
+        .slice(-250).reverse();
+    patch(main, "list", `${rows.length ? rows[0].id : ""}|${rows.length}|${firehoseFilter}`, () => {
+        const list = h("ol", { class: "firehose" });
+        for (const e of rows) {
+            list.append(h("li", { class: `lvl-${e.level}` }, h("span", { class: "ev-t" }, clock(e.ts)), h("span", { class: "lnum" }, e.layer), h("span", { class: "ev-type" }, e.type), h("span", { class: "ev-payload" }, compact(e.payload))));
+        }
+        return list;
+    });
+}
+let frozen = [];
+// ------------------------------------------------------------------ tools & permissions (ADR-0011)
+async function loadTools() {
+    try {
+        const r = await fetch(`${CHANNEL}/v1/tools`);
+        toolsData = await r.json();
+        toolsError = "";
+    }
+    catch {
+        toolsError = "Can't reach Jason's core. Is start-jason.cmd running?";
+    }
+    schedule();
+}
+async function post(path, body) {
+    try {
+        await fetch(`${CHANNEL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    }
+    catch { /* shown on next load */ }
+    loadTools();
+}
+const TIER_WORDS = ["free", "reads", "changes things", "asks first", "Ian only"];
+function when(ts) {
+    const d = typeof ts === "number" ? new Date(ts * 1000) : new Date(ts);
+    return d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function viewTools(main) {
+    ensureView(main, "tools", ["asking", "body"]);
+    patch(main, "asking", askingSig(), askingCard);
+    const d = toolsData;
+    patch(main, "body", JSON.stringify(d) + toolsError, () => {
+        if (!d)
+            return h("section", { class: "empty" }, h("p", {}, toolsError || "Loading…"));
+        const sec = (title, note, ...kids) => h("section", { class: "panel tools-panel" }, h("h2", {}, title), note ? h("p", { class: "hint" }, note) : null, ...kids);
+        const rem = d.reminders.upcoming.length
+            ? h("ul", { class: "tools-list" }, ...d.reminders.upcoming.map((r) => h("li", {}, h("span", { class: "t-when" }, when(r.due)), h("span", { class: "t-what" }, r.text), h("button", { class: "quiet", type: "button", onclick: () => post("/v1/reminders/cancel", { id: r.id }) }, "Cancel"))))
+            : h("p", { class: "muted" }, "None set. Ask him: \"remind me at 9 to…\"");
+        const grants = d.grants.length
+            ? h("ul", { class: "tools-list" }, ...d.grants.map((g) => h("li", {}, h("span", { class: "t-what" }, h("code", {}, g.capability), " on ", h("code", {}, g.scope)), h("span", { class: "t-when" }, g.grant_type === "standing" ? "always" : "until restart"), h("button", { class: "quiet", type: "button", onclick: () => post("/v1/grants/revoke", { capability: g.capability, scope: g.scope }) }, "Revoke"))))
+            : h("p", { class: "muted" }, "None. When he asks and you answer \"Always\", it shows up here.");
+        const cat = h("ul", { class: "tools-list" }, ...d.catalog.map((c) => h("li", {}, h("code", { class: "t-name" }, c.name), h("span", { class: "t-what" }, c.description), h("span", { class: `t-tier tier-${c.tier}` }, c.asks ? "asks first" : TIER_WORDS[c.tier] ?? `tier ${c.tier}`))));
+        const kindWord = { tool: "did", answer: "you answered", grant: "grant added", revoke: "grant revoked", deny: "blocked" };
+        const acts = d.recent_actions.length
+            ? h("ul", { class: "tools-list" }, ...d.recent_actions.slice(0, 30).map((a) => h("li", { class: a.kind === "deny" ? "lvl-warn" : "" }, h("span", { class: "t-when" }, when(a.at)), h("span", { class: "t-kind" }, kindWord[a.kind] ?? a.kind), h("span", { class: "t-what" }, h("code", {}, a.capability ?? ""), " ", a.scope && a.scope !== "-" ? a.scope : "", a.answer ? ` → ${ANSWER_LABELS[a.answer] ?? a.answer}` : "", a.reason ? ` (${a.reason})` : ""))))
+            : h("p", { class: "muted" }, "Nothing yet.");
+        return h("div", { class: "tools-grid" }, sec("Reminders", "", rem), sec("Permissions you've given", "He asks before anything outside his allowed folders, and before overwriting a file.", grants), sec("What he did", "From the tamper-evident audit log.", acts), sec("What he can do", "Inside Documents, Desktop, Downloads, Pictures, Videos, Music and his own folder. Anywhere else, he asks.", cat));
+    });
+}
+// ------------------------------------------------------------------ voice (ADR-0014)
+// A voice is a casting note. Ian sets the home voice and whether Jason may change it; Jason changes his own
+// (every permanent change is listed here with a Revert). Previews use the same engine Jason would.
+let voiceCat = null;
+let voiceCatErr = "";
+const vd = { draft: "", text: "", prefer: "auto", dirty: false };
+let vbusy = "";
+let vnote = "";
+async function loadVoiceCat() {
+    try {
+        const r = await fetch(`${CHANNEL}/v1/voice/profile`);
+        voiceCat = r.ok ? await r.json() : null;
+        voiceCatErr = r.ok ? "" : (await r.json()).error ?? "Voice is off.";
+        if (voiceCat && !vd.dirty)
+            vd.draft = voiceCat.current?.description || voiceCat.home || "";
+    }
+    catch {
+        voiceCatErr = "Can't reach Jason's core. Is start-jason.cmd running?";
+    }
+    schedule();
+}
+async function vpost(path, body) {
+    const r = await fetch(`${CHANNEL}/v1/voice/${path}`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok)
+        throw new Error(d.error);
+    return d;
+}
+let previewAudio = null;
+async function preview(key, description) {
+    voice.unlock();
+    vbusy = key;
+    vnote = "";
+    schedule();
+    try {
+        const r = await fetch(`${CHANNEL}/v1/voice/preview`, { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ description, prefer: vd.prefer, text: vd.text || undefined }) });
+        if (!r.ok)
+            throw new Error((await r.json()).error);
+        const eng = r.headers.get("X-Voice-Engine") ?? "", lab = r.headers.get("X-Voice-Label") ?? "";
+        const approx = r.headers.get("X-Voice-Approximate") ?? "";
+        vnote = `Played on ${eng === "qwen3-tts" ? "the GPU voice" : lab || eng}${approx ? ` — can't do here: ${approx}` : ""}.`;
+        const url = URL.createObjectURL(await r.blob());
+        previewAudio?.pause();
+        previewAudio = new Audio(url);
+        previewAudio.onended = () => { vbusy = ""; schedule(); };
+        await previewAudio.play();
+    }
+    catch (e) {
+        voiceCatErr = `Preview failed: ${e?.message ?? e}`;
+        vbusy = "";
+    }
+    schedule();
+}
+async function vact(key, path, body, done) {
+    vbusy = key;
+    voiceCatErr = "";
+    schedule();
+    try {
+        await vpost(path, body);
+        vnote = done;
+        vd.dirty = false;
+        await loadVoiceCat();
+    }
+    catch (e) {
+        voiceCatErr = `Couldn't do that: ${e?.message ?? e}`;
+    }
+    vbusy = "";
+    schedule();
+}
+function viewVoice(main) {
+    ensureView(main, "voice", ["asking", "body"]);
+    patch(main, "asking", askingSig(), askingCard);
+    const c = voiceCat;
+    const sig = JSON.stringify([c, voiceCatErr, vbusy, vnote, vd.prefer, vd.dirty && vd.draft.length, voice.state.listenFor]);
+    patch(main, "body", sig, () => {
+        if (!c)
+            return h("section", { class: "empty" }, h("h2", {}, "Jason's voice"), h("p", {}, voiceCatErr || "Loading…"));
+        const st = c.status ?? {}, cur = c.current ?? {};
+        const btn = (key, label, on, cls = "quiet") => h("button", { type: "button",
+            class: vbusy === key ? `${cls} on` : cls, disabled: !!vbusy && vbusy !== key, onclick: on }, vbusy === key ? "…" : label);
+        const src = { home: "your home voice", living: "a voice Jason chose", session: "Jason's voice for now",
+            reply: "a one-reply voice", preview: "preview" };
+        const gpu = st.gpu?.state === "ready" ? "GPU voice running (Qwen3-TTS): any description, any accent, full acting."
+            : st.gpu?.state === "not installed" ? "GPU voice not installed — run install-jason.cmd, stage 4, for any accent and full acting. Until then the nearest CPU voice is used."
+                : `GPU voice: ${st.gpu?.state ?? "?"}${st.gpu?.reason ? ` (${st.gpu.reason})` : ""}. Using the CPU voice meanwhile.`;
+        const now = h("section", { class: "panel tools-panel" }, h("h2", {}, "Right now"), h("p", {}, h("b", {}, cur.description ?? c.home)), h("p", { class: "hint" }, `Source: ${src[cur.source] ?? cur.source ?? "—"} · engine: ${st.voice ?? st.engine ?? "loading"}`), st.approximate?.length ? h("p", { class: "say-note" }, `This engine can't do: ${st.approximate.join(", ")}`) : null, h("p", { class: "hint" }, gpu), h("div", { class: "mix-row" }, btn("hear-now", "Hear it", () => preview("hear-now", cur.description ?? c.home)), st.session ? btn("clear-session", "Drop the \"for now\" voice", () => vact("clear-session", "set", { scope: "session", description: "default" }, "Back to his usual voice.")) : null));
+        const ta = h("textarea", { class: "say-input", rows: 3, maxlength: 300,
+            oninput: (e) => { vd.draft = e.target.value; vd.dirty = true; } });
+        ta.value = vd.draft;
+        const textIn = h("input", { type: "text", class: "say-input", value: vd.text, placeholder: c.sample,
+            oninput: (e) => { vd.text = e.target.value; } });
+        const prefer = h("div", { class: "eng" }, ...[["auto", "Best available"], ["cpu", "CPU voice"], ["gpu", "GPU voice"]].map(([v, l]) => h("label", {}, h("input", { type: "radio", name: "vpref", checked: vd.prefer === v ? true : undefined,
+            disabled: v === "gpu" && st.gpu?.state !== "ready" ? true : undefined, onchange: () => { vd.prefer = v; schedule(); } }), ` ${l}`)));
+        const design = h("section", { class: "panel tools-panel" }, h("h2", {}, "Describe a voice"), h("p", { class: "hint" }, "Write it like a casting note: age, pitch, texture, accent, attitude, pace. Character types are fine; real people aren't."), ta, textIn, prefer, h("div", { class: "mix-row" }, btn("try", "Play it", () => preview("try", vd.draft)), btn("home", "Make this his home voice", () => vact("home", "home", { description: vd.draft }, "Saved as his home voice."), "ask-yes"), btn("now", "Use for now", () => vact("now", "set", { scope: "session", description: vd.draft }, "He'll use it until restart."))), vnote ? h("p", { class: "hint" }, vnote) : null, voiceCatErr ? h("p", { class: "say-note" }, voiceCatErr) : null, h("h2", { class: "sub" }, "Starting points"), h("ul", { class: "cands" }, ...c.presets.map((x) => h("li", {}, h("span", { class: "c-note" }, x.name, h("small", {}, x.description)), btn(`p-${x.id}`, "Play", () => preview(`p-${x.id}`, x.description)), h("button", { type: "button", class: "quiet", onclick: () => { vd.draft = x.description; vd.dirty = true; schedule(); } }, "Edit")))));
+        const lock = h("label", { class: "mix-row" }, h("input", { type: "checkbox", checked: c.locked ? undefined : true,
+            onchange: (e) => vact("lock", "lock", { locked: !e.target.checked }, e.target.checked ? "Jason can change his voice." : "Locked to the home voice.") }), " Let Jason change his own voice");
+        const hist = (c.history ?? []);
+        const history = h("section", { class: "panel tools-panel" }, h("h2", {}, "Home voice and Jason's changes"), h("p", {}, "Home: ", h("b", {}, c.home)), lock, h("p", { class: "hint" }, "Ask him in chat (\"talk with a London accent\", \"deeper\", \"just for this answer, whisper\"). Permanent changes land here."), hist.length ? h("ul", { class: "tools-list" }, ...hist.map((v, i) => h("li", {}, h("span", {}, `v${v.version} · ${v.by} · ${String(v.at ?? "").slice(0, 16).replace("T", " ")}`), h("small", {}, v.description || "(back to home voice)"), i === 0 ? h("small", {}, " — current") : btn(`rv-${v.version}`, "Revert", () => vact(`rv-${v.version}`, "revert", { version: v.version }, `Back to version ${v.version}.`)))))
+            : h("p", { class: "hint" }, "He hasn't changed it yet."), hist.length ? btn("rv-0", "Back to home voice", () => vact("rv-0", "revert", { version: 0 }, "Back to the home voice.")) : null, h("h2", { class: "sub" }, "Hands-free"), h("div", { class: "mix-row" }, h("label", {}, h("input", { type: "radio", name: "lf", checked: voice.state.listenFor === "all" ? true : undefined,
+            onchange: () => voice.setListenFor("all") }), " Answer everything it hears"), h("label", {}, h("input", { type: "radio", name: "lf", checked: voice.state.listenFor === "name" ? true : undefined,
+            onchange: () => voice.setListenFor("name") }), " Only when I start with \"Jason\"")));
+        return h("div", { class: "tools-grid" }, now, design, history);
+    });
+}
+// ------------------------------------------------------------------ router
+function render() {
+    renderHeader();
+    const main = $("#main");
+    const [, route, arg] = location.hash.split("/");
+    if (route === "traces")
+        viewTraces(main);
+    else if (route === "trace" && arg)
+        viewTrace(main, arg);
+    else if (route === "events")
+        viewEvents(main);
+    else if (route === "tools")
+        viewTools(main);
+    else if (route === "voice")
+        viewVoice(main);
+    else
+        viewNow(main);
+}
+window.addEventListener("hashchange", () => {
+    selected = null;
+    if (replay?.timer)
+        clearTimeout(replay.timer);
+    replay = null;
+    if (location.hash.startsWith("#/traces"))
+        loadTraces();
+    if (location.hash.startsWith("#/events"))
+        frozen = [...firehose];
+    if (location.hash.startsWith("#/tools"))
+        loadTools();
+    if (location.hash.startsWith("#/voice"))
+        loadVoiceCat();
+    render();
+});
+let stopArmed = 0;
+function wireStop() {
+    const btn = $("#stop");
+    btn.addEventListener("click", async () => {
+        if (!stopArmed) {
+            btn.textContent = "Click again to stop Jason";
+            btn.classList.add("armed");
+            stopArmed = window.setTimeout(() => { stopArmed = 0; btn.textContent = "Stop"; btn.classList.remove("armed"); }, 3000);
+            return;
+        }
+        clearTimeout(stopArmed);
+        stopArmed = 0;
+        await fetch("/api/control/kill", { method: "POST" }).catch(() => undefined);
+        btn.textContent = "Stopping";
+    });
+}
+async function boot() {
+    wireStop();
+    connectChannel();
+    try {
+        const rows = await api.traces("", 8);
+        for (const t of rows.reverse()) {
+            const full = await api.trace(t.request_id);
+            for (const e of full.events)
+                addEvent(e);
+        }
+    }
+    catch { /* backend not up yet; SSE will retry */ }
+    stream((e) => {
+        addEvent(e);
+        schedule();
+    }, (c) => { connected = c; schedule(); });
+    const poll = async () => {
+        try {
+            status = await api.status();
+        }
+        catch {
+            status = null;
+        }
+        schedule();
+    };
+    const pollMetrics = async () => { try {
+        metrics = await api.metrics();
+    }
+    catch { /* */ } };
+    await Promise.all([poll(), pollMetrics()]);
+    setInterval(poll, 1500);
+    setInterval(pollMetrics, 5000);
+    setInterval(() => { if (location.hash.startsWith("#/tools"))
+        loadTools(); }, 2500);
+    pollVoice();
+    setInterval(pollVoice, 3000);
+    if (location.hash.startsWith("#/voice"))
+        loadVoiceCat();
+    // hold Space to talk (when not typing)
+    const typingIn = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); };
+    window.addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && !typingIn() && !(document.activeElement instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        voice.pressTalk();
+    } });
+    window.addEventListener("keyup", (e) => { if (e.code === "Space" && voice.state.talking) {
+        e.preventDefault();
+        voice.releaseTalk();
+    } });
+    document.addEventListener("pointerdown", () => voice.unlock(), { once: true });
+    if (location.hash.startsWith("#/traces"))
+        loadTraces();
+    if (location.hash.startsWith("#/tools"))
+        loadTools();
+    render();
+}
+boot();

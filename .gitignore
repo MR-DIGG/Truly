@@ -1,0 +1,29 @@
+# Ian's personal files: settings, logs, shortcuts, backups
+*.json
+!schema/events.schema.json
+!dashboard/tsconfig.json
+*.log
+*.lnk
+*.bak
+*.tgz
+*.part-*
+
+# Things that live only in the app folder on Ian's PC (ADR-0009): data, models, runtimes
+data/
+models/*
+!models/manifest.toml
+runtime/
+workspace/*
+!workspace/README.md
+old-source/
+_to_delete/
+Truly.exe
+
+# Python and build output
+__pycache__/
+*.pyc
+build/
+dist/
+smoke-pylib/
+packaging/truly_version.py
+packaging/version_info.txt

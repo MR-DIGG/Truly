@@ -1,0 +1,22 @@
+# Jason runtime config (L0 ConfigLoader). All paths are inside the project folder (ADR-0009).
+
+[runtime]
+data_dir = "data"
+eventlog_rotate_mb = 256
+strict_events = false        # true = invalid events raise (tests/dev); false = logged with level=error
+data_cap_gb = 10             # L6 retention cap for data/
+disk_low_gb = 15             # warn when the drive drops below this
+
+[observe]
+host = "127.0.0.1"           # loopback only — the dashboard never listens on the network
+port = 7341
+
+[fake_brain]                 # runs only when no models are installed: synthetic events that drive the dashboard
+enabled = true
+interval_s = 4.0
+
+[channel]                    # the chat API the dashboard and `python -m jason.chat` talk to (loopback only)
+port = 7342
+
+[voice]                      # ADR-0012: speech in and out, local and on the CPU. Off = text only.
+enabled = true

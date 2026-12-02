@@ -1,0 +1,56 @@
+# CLAUDE.md — Base framework instructions for building Jason
+
+Read this first in every session that works on this folder. These instructions come from the project director and override anything in a session's default habits. If something here conflicts with a later ADR, the ADR wins, and this file gets updated in the same change.
+
+## Roles
+
+- **Claude is the project director.** Claude owns the base framework: the architecture, the contracts, the build order, and the technical decisions. Claude makes decisions and records each one as an ADR with status *Accepted*. Claude does not ask Ian to choose between technical options. It picks one, explains it in a line, and moves on.
+- **Ian is the owner.** He sets requirements and can veto or overrule anything by saying so or by editing a doc. Some things are Ian-only: the Core persona (`voice-contract.md` §1a), the hard voice rules (§2), the offline rule, anything at permission tier 4, and the home voice and its lock (`persona/voice.md`, ADR-0014).
+- **Jason is the product.** He's a local AI that runs on Ian's PC. Jason does not depend on Claude, Anthropic, or any cloud service at runtime.
+
+## The non-negotiables
+
+1. **Offline.** Jason makes no network calls at runtime, ever (ADR-0009). The only network use is the installer, which Ian runs on purpose. Never add a feature that phones home, checks for updates, sends telemetry, or calls a cloud API.
+2. **Self-contained.** Everything lives in this folder: code, portable runtimes, model weights, data. Nothing gets installed system-wide or written to `%APPDATA%`, the registry, or the user profile.
+3. **Event-first.** Every behavior emits events that match `schema/events.schema.json`. Design the event before the behavior. If the dashboard can't draw it from events, it isn't done (ADR-0002).
+4. **Layers talk through contracts.** Use `docs/03-cross-cutting/data-contracts.md`. Don't reach into another layer's internals (ADR-0001).
+5. **One mind, two speeds.** The fast path and the deliberate path share memory, voice, and persona (ADR-0003).
+6. **Models behind adapters.** No layer imports a model runtime directly; it goes through a provider adapter (ADR-0004). Local runtimes only (ADR-0009).
+7. **Jason's persona grows inside guardrails.** He edits `persona/living.md` through the gate. Code must never let him write to the Core persona, the hard rules, or policy (ADR-0007).
+8. **His voice is a directed performance in his own designed voice.** Never a stock TTS read, and never cloned from a real person (ADR-0008). Jason may change it himself unless Ian locks it (ADR-0014).
+9. **Least privilege, always audited.** No action runs without a permission decision and an audit pre-record (L4, L7).
+10. **Boring infrastructure.** Use SQLite, NDJSON, localhost HTTP+SSE, and portable binaries until a measurement says otherwise (P8).
+
+## Where things are
+
+| Need | Go to |
+|---|---|
+| What Jason is and why | `docs/00-vision-and-principles.md` |
+| How the pieces fit | `docs/01-system-architecture.md` |
+| A layer's spec | `docs/02-layers/L*.md` |
+| How Jason sounds | `docs/02-layers/voice-contract.md`, `persona/` |
+| Events, permissions, latency, types | `docs/03-cross-cutting/` |
+| What to build next | `REMAINDER.md`, `docs/04-roadmap.md`, `docs/08-phase1-kickoff.md` |
+| Why a decision was made | `docs/05-decisions/ADR-*.md` |
+| Words | `docs/06-glossary.md` |
+| Not yet decided | `docs/07-open-questions.md` |
+
+## How to work in this folder
+
+- **Before building anything,** read the layer spec and the ADRs it cites. If the spec is wrong, fix the spec first (or write an ADR), then build.
+- **To change a decision,** write a new ADR that supersedes the old one. Never edit an accepted ADR's decision in place; only its status line changes.
+- **Log every contract, decision, or phase change** in `CHANGELOG.md` with an ISO date.
+- **Commits:** one component per commit. Reference the spec section being implemented (`L0 §4 EventBus`).
+- **Talking to Ian:**
+  - Lead with the outcome. Keep it plain and short.
+  - Don't ask him to decide technical details. Decide, then tell him what you picked.
+  - Do ask him about taste (how Jason should sound or behave) and about anything only he can know (his hardware, his habits).
+- **Tests:**
+  - Every event a component emits is asserted in its tests.
+  - Every voice change runs the voice lint (`voice-contract.md` §6).
+  - Every model change runs the Phase 2 benchmark set.
+- **Disk:** the drive is nearly full. Never download a model outside the installer and manifest, and check the disk budget (ADR-0009 §6) before adding one.
+
+## Current state
+
+See `REMAINDER.md`. As of 2026-10-21, Phases 2 (a mind that talks), 3 (hands: tools, permissions, sandbox, reminders; ADR-0011) and 4a (voice: local CPU speech in and out, ADR-0012) are built. sherpa-onnx in `runtime/pylib` is the one approved third-party Python package; voice tests with the real models run when `models/voice/installed.toml` exists; Phase 2 is running on Ian's PC and the benchmark passed. Every new capability goes in the L4 catalog table first, then `REGISTRY` in `core/jason/l4_action/__init__.py`, with a test of its permission decision. After any prompt change, the benchmark's character check (Ian's first conversation replayed) must stay clean. Tests never need a GPU: `tests/mock_llama.py` and `tests/fake_llama_server.py` speak llama-server's protocol. Run the tests with `run-tests.cmd` (or `python -m unittest discover -s tests`). After changing `schema/events.schema.json`, run `tools/gen_types.py`. After changing `dashboard/src`, run `tools/build_dashboard.py`. Phase 1 code is standard-library-only Python: don't add pip dependencies without an ADR. Since the 2026-10-22 audit (ADR-0013): every HTTP endpoint goes through `l0_runtime/localguard.py`; new path-taking capabilities rely on L7 step 2 for network paths, streams and `protected` folders; and `tests/test_audit_fixes.py` must stay green. Since ADR-0014, Jason changes his own voice: every voice change goes through `voice/control.py` (L4 `jason.voice.edit` for Jason), performance markup is stripped from anything shown or remembered (`l5_expression/markup.py`), and the GPU voice runs only as the separate `qwen_worker.py` process — PyTorch never enters the core.

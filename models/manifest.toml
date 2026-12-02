@@ -1,0 +1,91 @@
+# Jason model manifest (ADR-0009). The installer downloads ONLY what is listed here,
+# verifies sha256, and never runs again unless Ian runs it. Jason never downloads anything.
+# status: planned -> benchmarked -> installed. Files/sha256 are filled in by the Phase 2 benchmark (ADR-0010).
+
+[profile]
+active = "gpu-16"            # RTX 5070 Ti 16 GB, Blackwell (needs CUDA 12.8+)
+disk_budget_gb = 35          # models/ + runtime/ combined
+min_free_after_install_gb = 15
+
+[[model]]
+role = "brain"               # PLAN / REASON / DRAFT / CRITIQUE (ADR-0010)
+repo = "Qwen/Qwen3-14B-GGUF"
+file = "Qwen3-14B-Q4_K_M.gguf"
+sha256 = "from Hugging Face file metadata at install; recorded in models/installed.toml"
+device = "gpu"
+approx_gb = 9.0
+status = "phase2"
+challenger = "Ministral 3 14B (native JSON/function calling); run benchmark-jason.cmd --model <file>"
+
+[[model]]
+role = "brain_deliberate_alt"
+candidate = "~30B MoE, ~3B active (Phase 2 benchmark only if disk allows)"
+quant = "Q4_K_M"
+device = "gpu+cpu offload"
+approx_gb = 18.0
+status = "planned"
+optional = true
+
+[[model]]
+role = "router"              # ROUTE when heuristics are unsure (ADR-0010)
+repo = "Qwen/Qwen3-1.7B-GGUF"
+file = "Qwen3-1.7B-Q8_0.gguf"
+device = "cpu"
+approx_gb = 1.8
+status = "phase2"
+
+[[model]]
+role = "embed"
+candidate = "small local embedding model (<=1 GB)"
+device = "cpu"
+approx_gb = 0.7
+status = "planned"
+
+[[model]]
+role = "stt_stream"
+candidate = "NVIDIA Nemotron Speech Streaming EN 0.6B (INT8 ONNX)"
+device = "cpu"
+approx_gb = 0.7
+status = "planned"
+
+[[model]]
+role = "stt_final"
+candidate = "Parakeet TDT 0.6B (INT8 ONNX)"
+device = "cpu"
+approx_gb = 0.7
+status = "planned"
+
+[[model]]
+role = "turn"
+candidate = "Silero-class VAD + small semantic end-of-turn model"
+device = "cpu"
+approx_gb = 0.4
+status = "planned"
+
+[[model]]
+role = "voice_primary"
+candidate = "Chatterbox Turbo (MIT) or Qwen3-TTS (Apache 2.0); blind test decides"
+device = "gpu"
+approx_gb = 3.0
+status = "planned"
+
+[[model]]
+role = "voice_fallback"
+candidate = "Kokoro-82M (Apache 2.0)"
+device = "cpu"
+approx_gb = 0.4
+status = "planned"
+
+[[runtime]]
+name = "python"
+source = "python.org Windows embeddable 3.12.10 amd64"
+status = "phase1"            # installed by install-jason.cmd
+
+[[runtime]]
+name = "llama.cpp"
+build = "b11803"
+files = ["llama-b11803-bin-win-cuda-13.4-x64.zip", "cudart-llama-bin-win-cuda-13.4-x64.zip"]
+sha256 = ["04b36b76c3708a6ce6120a45011f880054a179b6d9906ad54b1a8eb79cbb3d8b",
+          "738f8c251ac22b70c3ae6f83a10cf222725df0395246a2cf58f32bdb85fbe668"]
+note = "CUDA 13.4 build: the 12.4 build can't target Blackwell. Needs NVIDIA driver 580+."
+status = "phase2"

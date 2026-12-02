@@ -1,0 +1,2279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jason/events.schema.json",
+  "title": "Jason event registry",
+  "description": "Generated 2026-10-21 from the event lists in docs/02-layers/*.md and ADR-0007. Canonical source for event types once Phase 1 begins; the markdown lists become generated docs. Every *.completed payload requires a summary (<=140 chars) per event-and-trace-model.md section 5. Field types inferred from names are a first pass; tighten as implementation lands.",
+  "x-schema-version": 1,
+  "envelope": {
+    "type": "object",
+    "required": [
+      "id",
+      "ts",
+      "type",
+      "layer",
+      "seq",
+      "payload",
+      "level"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "ULID"
+      },
+      "ts": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "brain.cancelled",
+          "brain.commit",
+          "brain.critique.completed",
+          "brain.draft.created",
+          "brain.error",
+          "brain.plan.created",
+          "brain.plan.revised",
+          "brain.request.accepted",
+          "brain.resumed",
+          "brain.route.decided",
+          "brain.route.escalated",
+          "brain.step.completed",
+          "brain.step.model_call",
+          "brain.step.started",
+          "brain.step.tool_requested",
+          "brain.step.tool_result",
+          "brain.waiting_for_user",
+          "clock.reminder.fired",
+          "memory.correct",
+          "memory.extract.completed",
+          "memory.extract.started",
+          "memory.forget",
+          "memory.recall.completed",
+          "memory.recall.started",
+          "memory.store.hit",
+          "memory.store.miss",
+          "memory.write.episodic",
+          "observe.artifact.stored",
+          "observe.control.issued",
+          "observe.data.usage",
+          "observe.ingest.lag",
+          "observe.redaction.applied",
+          "observe.retention.pruned",
+          "observe.trace.closed",
+          "observe.trace.opened",
+          "percept.bargein",
+          "percept.coalesced",
+          "percept.normalized",
+          "percept.received",
+          "percept.rejected",
+          "percept.transcript.final",
+          "percept.transcript.partial",
+          "percept.turn.ended",
+          "persona.core.proposed",
+          "persona.drift.alarm",
+          "persona.edit.applied",
+          "persona.edit.checked",
+          "persona.edit.proposed",
+          "persona.edit.rejected",
+          "persona.pinned",
+          "persona.reflection.completed",
+          "persona.reflection.started",
+          "persona.reverted",
+          "persona.voice.changed",
+          "persona.voice.chosen",
+          "persona.voice.locked",
+          "persona.voice.rejected",
+          "persona.voice.reverted",
+          "policy.audit.appended",
+          "policy.budget.exhausted",
+          "policy.budget.warning",
+          "policy.changed",
+          "policy.decision",
+          "policy.grant.added",
+          "policy.grant.revoked",
+          "policy.kill.cleared",
+          "policy.kill.triggered",
+          "policy.loaded",
+          "runtime.boot.completed",
+          "runtime.boot.started",
+          "runtime.component.healthy",
+          "runtime.component.unhealthy",
+          "runtime.config.loaded",
+          "runtime.disk.low",
+          "runtime.egress.blocked",
+          "runtime.eventlog.rotated",
+          "runtime.hardware.profiled",
+          "runtime.model.loaded",
+          "runtime.model.restarted",
+          "runtime.model.unhealthy",
+          "runtime.shutdown.completed",
+          "runtime.shutdown.started",
+          "tool.audit",
+          "tool.completed",
+          "tool.confirm.needed",
+          "tool.denied",
+          "tool.failed",
+          "tool.permission.query",
+          "tool.permitted",
+          "tool.progress",
+          "tool.requested",
+          "tool.started",
+          "tool.timeout",
+          "tool.validated",
+          "voice.backchannel",
+          "voice.bargein",
+          "voice.delivered",
+          "voice.direction.created",
+          "voice.engine.chunk",
+          "voice.engine.completed",
+          "voice.engine.fallback",
+          "voice.engine.started",
+          "voice.first_words",
+          "voice.restyle.applied",
+          "voice.shaping.completed",
+          "voice.shaping.conflict",
+          "voice.shaping.started"
+        ]
+      },
+      "layer": {
+        "enum": [
+          "L0",
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6",
+          "L7"
+        ]
+      },
+      "request_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "thread_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "span_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "parent_span_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "seq": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "payload": {
+        "type": "object"
+      },
+      "artifacts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "kind",
+            "hash",
+            "bytes"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "hash": {
+              "type": "string"
+            },
+            "bytes": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "level": {
+        "enum": [
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ]
+      },
+      "schema_version": {
+        "type": "integer",
+        "const": 1
+      }
+    }
+  },
+  "payloads": {
+    "brain.cancelled": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "by": {
+          "enum": [
+            "user",
+            "policy",
+            "timeout"
+          ]
+        },
+        "at_stage": {}
+      },
+      "required": [
+        "at_stage",
+        "by",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.commit": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "response_hash": {},
+        "salience": {},
+        "total_duration_ms": {
+          "type": "number"
+        },
+        "total_tokens": {
+          "type": "number"
+        },
+        "path": {}
+      },
+      "required": [
+        "path",
+        "request_id",
+        "response_hash",
+        "salience",
+        "total_duration_ms",
+        "total_tokens"
+      ],
+      "additionalProperties": true
+    },
+    "brain.critique.completed": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "verdict": {
+          "enum": [
+            "accept",
+            "revise",
+            "abort"
+          ]
+        },
+        "checks": {
+          "type": "array"
+        },
+        "loop_index": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "checks",
+        "loop_index",
+        "request_id",
+        "summary",
+        "verdict"
+      ],
+      "additionalProperties": true
+    },
+    "brain.draft.created": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "draft_hash": {},
+        "length_chars": {
+          "type": "number"
+        },
+        "model": {},
+        "prompt_version": {}
+      },
+      "required": [
+        "draft_hash",
+        "length_chars",
+        "model",
+        "prompt_version",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.error": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "stage": {},
+        "error_class": {},
+        "message": {}
+      },
+      "required": [
+        "error_class",
+        "message",
+        "request_id",
+        "stage"
+      ],
+      "additionalProperties": true
+    },
+    "brain.plan.created": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "steps": {
+          "type": "array"
+        },
+        "model": {},
+        "prompt_version": {},
+        "tokens": {}
+      },
+      "required": [
+        "model",
+        "prompt_version",
+        "request_id",
+        "steps",
+        "tokens"
+      ],
+      "additionalProperties": true
+    },
+    "brain.plan.revised": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "reason": {},
+        "steps": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "reason",
+        "request_id",
+        "steps"
+      ],
+      "additionalProperties": true
+    },
+    "brain.request.accepted": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "thread_id": {},
+        "percept_summary": {}
+      },
+      "required": [
+        "percept_summary",
+        "request_id",
+        "thread_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.resumed": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "after_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "after_ms",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.route.decided": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "request_class": {},
+        "path": {},
+        "confidence": {},
+        "reason": {},
+        "duration_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "confidence",
+        "duration_ms",
+        "path",
+        "reason",
+        "request_class",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.route.escalated": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "from": {},
+        "reason": {}
+      },
+      "required": [
+        "from",
+        "reason",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.step.completed": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "step_id": {},
+        "outcome": {
+          "enum": [
+            "content",
+            "tool",
+            "ask_user",
+            "escalate"
+          ]
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "duration_ms",
+        "outcome",
+        "request_id",
+        "step_id",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "brain.step.model_call": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "step_id": {},
+        "model": {},
+        "prompt_version": {},
+        "input_tokens": {
+          "type": "number"
+        },
+        "output_tokens": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cached",
+        "duration_ms",
+        "input_tokens",
+        "model",
+        "output_tokens",
+        "prompt_version",
+        "request_id",
+        "step_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.step.started": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "step_id": {},
+        "goal": {}
+      },
+      "required": [
+        "goal",
+        "request_id",
+        "step_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.step.tool_requested": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "step_id": {},
+        "tool_request_id": {},
+        "capability": {},
+        "scope": {}
+      },
+      "required": [
+        "capability",
+        "request_id",
+        "scope",
+        "step_id",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.step.tool_result": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "step_id": {},
+        "tool_request_id": {},
+        "ok": {
+          "type": "boolean"
+        },
+        "summary": {}
+      },
+      "required": [
+        "ok",
+        "request_id",
+        "step_id",
+        "summary",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "brain.waiting_for_user": {
+      "x-layer": "L3",
+      "x-source": "docs/02-layers/L3-cognition-process-brain.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "question": {}
+      },
+      "required": [
+        "question",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "clock.reminder.fired": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0011-phase3-hands.md",
+      "type": "object",
+      "properties": {
+        "reminder_id": {},
+        "text": {},
+        "due_at": {},
+        "missed": {}
+      },
+      "required": [
+        "due_at",
+        "missed",
+        "reminder_id",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "memory.correct": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "item_id": {},
+        "old_hash": {},
+        "new_hash": {},
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "item_id",
+        "new_hash",
+        "old_hash"
+      ],
+      "additionalProperties": true
+    },
+    "memory.extract.completed": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "record_id": {},
+        "facts_written": {
+          "type": "number"
+        },
+        "facts_queued": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "facts_queued",
+        "facts_written",
+        "record_id",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "memory.extract.started": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "record_id": {}
+      },
+      "required": [
+        "record_id"
+      ],
+      "additionalProperties": true
+    },
+    "memory.forget": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "target": {},
+        "reason": {},
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "reason",
+        "target"
+      ],
+      "additionalProperties": true
+    },
+    "memory.recall.completed": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "counts": {},
+        "duration_ms": {
+          "type": "number"
+        },
+        "provenance_ids": {
+          "type": "array"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "counts",
+        "duration_ms",
+        "provenance_ids",
+        "request_id",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "memory.recall.started": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "budget_tokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "budget_tokens",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "memory.store.hit": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "store": {},
+        "item_id": {},
+        "score": {}
+      },
+      "required": [
+        "item_id",
+        "request_id",
+        "score",
+        "store"
+      ],
+      "additionalProperties": true
+    },
+    "memory.store.miss": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "store": {}
+      },
+      "required": [
+        "request_id",
+        "store"
+      ],
+      "additionalProperties": true
+    },
+    "memory.write.episodic": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "record_id": {},
+        "salience": {}
+      },
+      "required": [
+        "record_id",
+        "request_id",
+        "salience"
+      ],
+      "additionalProperties": true
+    },
+    "observe.artifact.stored": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "hash": {},
+        "bytes": {
+          "type": "number"
+        },
+        "kind": {}
+      },
+      "required": [
+        "bytes",
+        "hash",
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "observe.control.issued": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "action": {},
+        "target": {},
+        "actor": {}
+      },
+      "required": [
+        "action",
+        "actor",
+        "target"
+      ],
+      "additionalProperties": true
+    },
+    "observe.data.usage": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "used_bytes": {
+          "type": "number"
+        },
+        "cap_bytes": {
+          "type": "number"
+        },
+        "pct": {
+          "type": "number"
+        },
+        "by_area": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "cap_bytes",
+        "pct",
+        "used_bytes"
+      ],
+      "additionalProperties": true
+    },
+    "observe.ingest.lag": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "lag_ms": {
+          "type": "number"
+        },
+        "backlog": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "backlog",
+        "lag_ms"
+      ],
+      "additionalProperties": true
+    },
+    "observe.redaction.applied": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "artifact_hash": {},
+        "rule": {}
+      },
+      "required": [
+        "artifact_hash",
+        "rule"
+      ],
+      "additionalProperties": true
+    },
+    "observe.retention.pruned": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "freed_bytes": {
+          "type": "number"
+        },
+        "used_bytes": {
+          "type": "number"
+        },
+        "cap_bytes": {
+          "type": "number"
+        },
+        "removed": {
+          "type": "object"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cap_bytes",
+        "freed_bytes",
+        "removed",
+        "used_bytes"
+      ],
+      "additionalProperties": true
+    },
+    "observe.trace.closed": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "outcome": {},
+        "total_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "outcome",
+        "request_id",
+        "total_ms"
+      ],
+      "additionalProperties": true
+    },
+    "observe.trace.opened": {
+      "x-layer": "L6",
+      "x-source": "docs/02-layers/L6-observability-backend.md",
+      "type": "object",
+      "properties": {
+        "request_id": {}
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "percept.bargein": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "thread_id": {},
+        "during_request_id": {}
+      },
+      "required": [
+        "during_request_id",
+        "thread_id"
+      ],
+      "additionalProperties": true
+    },
+    "percept.coalesced": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "merged_count": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "merged_count",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "percept.normalized": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "percept_summary": {},
+        "hints": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "hints",
+        "percept_summary",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "percept.received": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "channel": {},
+        "modality": {},
+        "byte_len": {
+          "type": "number"
+        },
+        "request_id": {}
+      },
+      "required": [
+        "byte_len",
+        "channel",
+        "modality",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "percept.rejected": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "channel": {},
+        "reason": {}
+      },
+      "required": [
+        "channel",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "percept.transcript.final": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "text": {},
+        "confidence": {},
+        "duration_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "confidence",
+        "duration_ms",
+        "request_id",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "percept.transcript.partial": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "text": {},
+        "confidence": {}
+      },
+      "required": [
+        "confidence",
+        "request_id",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "percept.turn.ended": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "silence_ms": {
+          "type": "number"
+        },
+        "semantic_confidence": {}
+      },
+      "required": [
+        "request_id",
+        "semantic_confidence",
+        "silence_ms"
+      ],
+      "additionalProperties": true
+    },
+    "persona.core.proposed": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "proposal_id": {},
+        "diff_summary": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "diff_summary",
+        "proposal_id",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "persona.drift.alarm": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "string"
+        },
+        "baseline": {
+          "type": "number"
+        },
+        "current": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "baseline",
+        "current",
+        "metric"
+      ],
+      "additionalProperties": true
+    },
+    "persona.edit.applied": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "edit_id": {},
+        "version": {
+          "type": "number"
+        },
+        "version_hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "edit_id",
+        "version",
+        "version_hash"
+      ],
+      "additionalProperties": true
+    },
+    "persona.edit.checked": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "edit_id": {},
+        "checks": {
+          "type": "array"
+        },
+        "pass": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "checks",
+        "edit_id",
+        "pass"
+      ],
+      "additionalProperties": true
+    },
+    "persona.edit.proposed": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "edit_id": {},
+        "trigger": {
+          "enum": [
+            "feedback",
+            "reflection",
+            "condense"
+          ]
+        },
+        "diff_summary": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "evidence_request_ids": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "diff_summary",
+        "edit_id",
+        "evidence_request_ids",
+        "reason",
+        "trigger"
+      ],
+      "additionalProperties": true
+    },
+    "persona.edit.rejected": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "edit_id": {},
+        "failed_check": {
+          "enum": [
+            "scope",
+            "contradiction",
+            "regression",
+            "rate",
+            "size",
+            "pinned"
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "edit_id",
+        "failed_check",
+        "note"
+      ],
+      "additionalProperties": true
+    },
+    "persona.pinned": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "line_hash": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "line_hash"
+      ],
+      "additionalProperties": true
+    },
+    "persona.reflection.completed": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "proposed": {
+          "type": "number"
+        },
+        "applied": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "applied",
+        "proposed",
+        "request_id",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "persona.reflection.started": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "window_exchanges": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "request_id",
+        "window_exchanges"
+      ],
+      "additionalProperties": true
+    },
+    "persona.reverted": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0007-self-evolving-persona.md",
+      "type": "object",
+      "properties": {
+        "from_version": {
+          "type": "number"
+        },
+        "to_version": {
+          "type": "number"
+        },
+        "new_version": {
+          "type": "number"
+        },
+        "actor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "from_version",
+        "new_version",
+        "to_version"
+      ],
+      "additionalProperties": true
+    },
+    "persona.voice.changed": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0014-voice-self-direction.md",
+      "type": "object",
+      "properties": {
+        "scope": {},
+        "description": {},
+        "by": {},
+        "source": {},
+        "version": {},
+        "engine": {},
+        "voice": {},
+        "approximate": {}
+      },
+      "required": [
+        "by",
+        "description",
+        "engine",
+        "scope"
+      ],
+      "additionalProperties": true
+    },
+    "persona.voice.chosen": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0012-voice-local.md",
+      "type": "object",
+      "properties": {
+        "engine": {},
+        "mix": {},
+        "speed": {},
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "engine",
+        "mix",
+        "speed"
+      ],
+      "additionalProperties": true
+    },
+    "persona.voice.locked": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0014-voice-self-direction.md",
+      "type": "object",
+      "properties": {
+        "locked": {},
+        "by": {}
+      },
+      "required": [
+        "by",
+        "locked"
+      ],
+      "additionalProperties": true
+    },
+    "persona.voice.rejected": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0014-voice-self-direction.md",
+      "type": "object",
+      "properties": {
+        "scope": {},
+        "description": {},
+        "reason": {},
+        "by": {}
+      },
+      "required": [
+        "by",
+        "reason",
+        "scope"
+      ],
+      "additionalProperties": true
+    },
+    "persona.voice.reverted": {
+      "x-layer": "L5",
+      "x-source": "docs/05-decisions/ADR-0014-voice-self-direction.md",
+      "type": "object",
+      "properties": {
+        "to_version": {},
+        "by": {},
+        "description": {}
+      },
+      "required": [
+        "by",
+        "to_version"
+      ],
+      "additionalProperties": true
+    },
+    "policy.audit.appended": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "record_hash": {},
+        "prev_hash": {}
+      },
+      "required": [
+        "prev_hash",
+        "record_hash"
+      ],
+      "additionalProperties": true
+    },
+    "policy.budget.exhausted": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "meter": {},
+        "used": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "limit",
+        "meter",
+        "used"
+      ],
+      "additionalProperties": true
+    },
+    "policy.budget.warning": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "meter": {},
+        "used": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "pct": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "limit",
+        "meter",
+        "pct",
+        "used"
+      ],
+      "additionalProperties": true
+    },
+    "policy.changed": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "version": {},
+        "hash": {},
+        "actor": {},
+        "diff_summary": {}
+      },
+      "required": [
+        "actor",
+        "diff_summary",
+        "hash",
+        "version"
+      ],
+      "additionalProperties": true
+    },
+    "policy.decision": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "decision": {
+          "enum": [
+            "allow",
+            "deny",
+            "ask"
+          ]
+        },
+        "reason": {},
+        "tier_required": {},
+        "tier_granted": {}
+      },
+      "required": [
+        "decision",
+        "reason",
+        "tier_granted",
+        "tier_required",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "policy.grant.added": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "capability": {},
+        "scope": {},
+        "grant_type": {},
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "capability",
+        "grant_type",
+        "scope"
+      ],
+      "additionalProperties": true
+    },
+    "policy.grant.revoked": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "capability": {},
+        "scope": {},
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "capability",
+        "scope"
+      ],
+      "additionalProperties": true
+    },
+    "policy.kill.cleared": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "actor": {}
+      },
+      "required": [
+        "actor"
+      ],
+      "additionalProperties": true
+    },
+    "policy.kill.triggered": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "by": {
+          "enum": [
+            "hotkey",
+            "dashboard",
+            "sentinel"
+          ]
+        },
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "by"
+      ],
+      "additionalProperties": true
+    },
+    "policy.loaded": {
+      "x-layer": "L7",
+      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "type": "object",
+      "properties": {
+        "version": {},
+        "hash": {}
+      },
+      "required": [
+        "hash",
+        "version"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.boot.completed": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "components": {
+          "type": "array"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "components",
+        "duration_ms",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.boot.started": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "runtime.component.healthy": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "component": {}
+      },
+      "required": [
+        "component"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.component.unhealthy": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "component": {},
+        "reason": {}
+      },
+      "required": [
+        "component",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.config.loaded": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "source_precedence": {
+          "type": "array"
+        },
+        "redacted_summary": {}
+      },
+      "required": [
+        "redacted_summary",
+        "source_precedence"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.disk.low": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "free_gb": {},
+        "threshold_gb": {}
+      },
+      "required": [
+        "free_gb",
+        "threshold_gb"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.egress.blocked": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "process": {},
+        "destination": {},
+        "caller": {}
+      },
+      "required": [
+        "caller",
+        "destination",
+        "process"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.eventlog.rotated": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "old_path": {},
+        "new_path": {}
+      },
+      "required": [
+        "new_path",
+        "old_path"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.hardware.profiled": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "profile": {},
+        "gpu_vendor": {},
+        "vram_gb": {},
+        "ram_gb": {},
+        "disk_free_gb": {}
+      },
+      "required": [
+        "disk_free_gb",
+        "gpu_vendor",
+        "profile",
+        "ram_gb",
+        "vram_gb"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.model.loaded": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "role": {},
+        "model": {},
+        "file": {},
+        "bytes": {
+          "type": "number"
+        },
+        "device": {},
+        "duration_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "bytes",
+        "device",
+        "duration_ms",
+        "file",
+        "model",
+        "role"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.model.restarted": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "role": {},
+        "model": {},
+        "attempt": {}
+      },
+      "required": [
+        "attempt",
+        "model",
+        "role"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.model.unhealthy": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "role": {},
+        "model": {},
+        "reason": {}
+      },
+      "required": [
+        "model",
+        "reason",
+        "role"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.shutdown.completed": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "runtime.shutdown.started": {
+      "x-layer": "L0",
+      "x-source": "docs/02-layers/L0-runtime-substrate.md",
+      "type": "object",
+      "properties": {
+        "reason": {}
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "tool.audit": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "record_hash": {}
+      },
+      "required": [
+        "record_hash",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.completed": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "ok": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "output_summary": {},
+        "artifacts": {
+          "type": "array"
+        },
+        "usage": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "artifacts",
+        "duration_ms",
+        "ok",
+        "output_summary",
+        "summary",
+        "tool_request_id",
+        "usage"
+      ],
+      "additionalProperties": true
+    },
+    "tool.confirm.needed": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "prompt": {}
+      },
+      "required": [
+        "prompt",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.denied": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "reason": {},
+        "decided_by": {}
+      },
+      "required": [
+        "decided_by",
+        "reason",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.failed": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "error_class": {},
+        "message": {},
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "error_class",
+        "message",
+        "retryable",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.permission.query": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "tier_required": {},
+        "scope": {},
+        "side_effects": {}
+      },
+      "required": [
+        "scope",
+        "side_effects",
+        "tier_required",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.permitted": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "grant_type": {
+          "enum": [
+            "standing",
+            "session",
+            "once"
+          ]
+        },
+        "decided_by": {
+          "enum": [
+            "policy",
+            "user"
+          ]
+        }
+      },
+      "required": [
+        "decided_by",
+        "grant_type",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.progress": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "pct": {
+          "type": "number"
+        },
+        "note": {}
+      },
+      "required": [
+        "note",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.requested": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "step_id": {},
+        "tool_request_id": {},
+        "capability": {},
+        "scope": {},
+        "args_hash": {},
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "args_hash",
+        "capability",
+        "dry_run",
+        "request_id",
+        "scope",
+        "step_id",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.started": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "executor": {},
+        "timeout_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "executor",
+        "timeout_ms",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.timeout": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "after_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "after_ms",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "tool.validated": {
+      "x-layer": "L4",
+      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "type": "object",
+      "properties": {
+        "tool_request_id": {},
+        "ok": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "errors",
+        "ok",
+        "tool_request_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.backchannel": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "thread_id": {},
+        "kind": {}
+      },
+      "required": [
+        "kind",
+        "thread_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.bargein": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "at_seq": {
+          "type": "number"
+        },
+        "audio_ms_played": {},
+        "stop_latency_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "at_seq",
+        "audio_ms_played",
+        "request_id",
+        "stop_latency_ms"
+      ],
+      "additionalProperties": true
+    },
+    "voice.delivered": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "channel": {},
+        "chars": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "channel",
+        "chars",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.direction.created": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "seq": {
+          "type": "number"
+        },
+        "emotion": {},
+        "energy": {},
+        "pace": {},
+        "nonverbal": {},
+        "emphasis": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "emotion",
+        "emphasis",
+        "energy",
+        "nonverbal",
+        "pace",
+        "request_id",
+        "seq"
+      ],
+      "additionalProperties": true
+    },
+    "voice.engine.chunk": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "seq": {
+          "type": "number"
+        },
+        "chars": {
+          "type": "number"
+        },
+        "audio_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "audio_ms",
+        "chars",
+        "request_id",
+        "seq"
+      ],
+      "additionalProperties": true
+    },
+    "voice.engine.completed": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "total_audio_ms": {
+          "type": "number"
+        },
+        "first_audio_ms": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "first_audio_ms",
+        "request_id",
+        "summary",
+        "total_audio_ms"
+      ],
+      "additionalProperties": true
+    },
+    "voice.engine.fallback": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "from_provider": {},
+        "to_provider": {},
+        "reason": {}
+      },
+      "required": [
+        "from_provider",
+        "reason",
+        "request_id",
+        "to_provider"
+      ],
+      "additionalProperties": true
+    },
+    "voice.engine.started": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "provider": {},
+        "voice_id": {},
+        "mode": {}
+      },
+      "required": [
+        "mode",
+        "provider",
+        "request_id",
+        "voice_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.first_words": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "chars": {
+          "type": "number"
+        },
+        "ttft_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "chars",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.restyle.applied": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "model": {},
+        "prompt_version": {}
+      },
+      "required": [
+        "model",
+        "prompt_version",
+        "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.shaping.completed": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "output_chars": {
+          "type": "number"
+        },
+        "rules_applied": {
+          "type": "array"
+        },
+        "trimmed": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "output_chars",
+        "request_id",
+        "rules_applied",
+        "summary",
+        "trimmed"
+      ],
+      "additionalProperties": true
+    },
+    "voice.shaping.conflict": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "rule": {},
+        "reason": {}
+      },
+      "required": [
+        "reason",
+        "request_id",
+        "rule"
+      ],
+      "additionalProperties": true
+    },
+    "voice.shaping.started": {
+      "x-layer": "L5",
+      "x-source": "docs/02-layers/L5-expression-and-voice.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "request_class": {},
+        "channel": {},
+        "input_chars": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "channel",
+        "input_chars",
+        "request_class",
+        "request_id"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

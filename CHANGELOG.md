@@ -1,0 +1,156 @@
+# Changelog
+
+All notable changes to the Jason design. Newest first.
+
+## 2026-10-22
+
+- **Jason directs and changes his own voice (ADR-0014; Phase 4b started).** Ian: "it doesn't feel how I want it to… let Jason manipulate his own voice."
+  - **A voice is a casting note** ("a man in his late thirties, relaxed mid-low voice, London accent, dry"), in layers: reply > session > living (Jason's, versioned, revertible) > home (`persona/voice.md`, Ian's, now with a `jason_can_change` lock). Supersedes ADR-0008's Ian-only voice rule and ADR-0012's mix picker. Never a real person.
+  - **Jason changes it himself** with `<voice scope="always|session|reply">…</voice>` at the start of a reply; it's applied the moment the tag closes, so the rest of the answer is in the new voice. New L4 capability `jason.voice.edit` (tier 2, reversible, internal).
+  - **He directs his delivery** with `<tone>…</tone>` and `<laugh> <sigh> <breath> <hmm>`; Ian never sees the marks. Deltas carry `speech` beside `text`. Director notes gain `tagged`, `instruct`, `sounds`, `tone`.
+  - **Prompts:** base v6 (YOUR VOICE section, filled live with his current voice and what the engine can do), reason_fast v5 (British accent example).
+  - **Engines:** Supertonic 3 on the CPU (10 voices, performs laughs and sighs; installed on Ian's PC, SHA-256 verified); Kokoro for southern-English voices; **Qwen3-TTS 12Hz 1.7B VoiceDesign** on the GPU as an optional worker (`voice/qwen_worker.py`, own Python in `runtime/voicegpu`, loopback only, falls back to CPU).
+  - **Installer:** stage 3 adds Supertonic; new optional **stage 4** installs PyTorch cu128 + qwen-tts + the model (hash-checked) and switches the brain's KV cache to q8_0 (`kv_cache` in `models/installed.toml`, read by ModelSupervisor) to make room.
+  - **Voice tab rebuilt:** current voice and engine, describe-and-play, nine presets, home voice, lock, Jason's change history with Revert. Endpoints `/v1/voice/profile|preview|home|lock|revert|set`.
+  - **New events:** `persona.voice.changed`, `persona.voice.rejected`, `persona.voice.reverted`, `persona.voice.locked`.
+  - **Benchmark:** the character check adds "can you talk with a british accent?" (needs a `<voice>` tag, no "I can't change my voice").
+  - 141 tests (20 new in `tests/test_voice_self.py`), real-model tests on Supertonic.
+
+- **System audit and hardening (ADR-0013).** Full report: `docs/audits/2026-10-22-system-audit.md`.
+  - **C1, critical:** another web page could send commands to Jason. The chat API and the dashboard now check `Host` (stops DNS rebinding) and `Origin`, require JSON on chat POSTs, and cap bodies at 1 MB (`l0_runtime/localguard.py`).
+  - **H1:** two sandbox escapes, both reproduced before the fix: a second thread slipping past the audit hook, and `sqlite3` creating files anywhere. The hook's guard is now per thread; `sqlite3` and `_winapi` calls are blocked.
+  - **H2:** Jason could bin Ian's whole Documents (or Desktop, Downloads…) without asking, and Windows would permanently delete anything too big for the bin. Main folders are now `protected` in `policy.toml`; binning any folder asks; Windows warns before deleting for good.
+  - **H3:** every message reached the model twice (recall returned the turn being answered). Fixed in L2 recall.
+  - **M1:** a model that kept crashing was re-reported every 5 s forever, and the restart count never reset. It now gives up once, loudly, and resets after 10 healthy minutes. Log handles are closed (L4).
+  - **M2:** lists and code were flattened into one paragraph. The Shaper keeps line breaks, `delta` messages carry `sep`, and the dashboard shows them. Closing quotes and brackets stay with their sentence.
+  - **M3:** two persona edits close together could erase each other; the gate now runs one at a time.
+  - **M4:** the 10 GB `data/` cap (ADR-0009 §6) is now enforced by an L6 retention job, with a "Data X of 10 GB" readout in the dashboard header. New events: `observe.data.usage`, `observe.retention.pruned`.
+  - **M5:** network paths, device paths and NTFS streams are refused at L7 step 2; `app.open` refuses more launcher types.
+  - **L1–L3:** UDP `sendto` is behind the offline guard; a nameless critique check no longer crashes a request; bad query values are clamped.
+  - 122 tests (29 new in `tests/test_audit_fixes.py`).
+
+- **Phase 4a built: Jason talks and listens (ADR-0012).** Fully local, on the CPU, through sherpa-onnx 1.13.8 (the first third-party Python package, unpacked into `runtime/pylib`).
+  - **Engines:** Silero VAD; NVIDIA Nemotron Speech Streaming EN 0.6B (160 ms, int8) for speech-to-text; Kokoro v1.0 for his voice; Kyutai Pocket TTS as an alternative engine that speaks in the same designed voice.
+  - **Installed on Ian's PC during the build.** Every archive was verified against its published SHA-256, and the result is recorded in `models/voice/installed.toml`.
+  - **L1:**
+    - The voice channel: streaming transcripts while Ian talks.
+    - `TurnDetector` ends a turn on silence plus meaning: 650 ms when the line sounds finished, up to 1.7 s when it trails off.
+    - Percepts carry `modality: speech`.
+  - **L5:**
+    - `Director` writes per-sentence performance notes (emotion, pace, pauses, emphasis) and speech-safe text: no markdown, and paths read as "file in Folder".
+    - `VoiceOut` speaks each sentence as the brain streams it. Answers are capped at about 70 spoken words, then "The rest is on screen."
+    - Barge-in stops him mid-answer, with the event recording how much was heard.
+  - **Channel:** a standard-library WebSocket at `/v1/voice` (dashboard origin only), plus `/v1/voice/status`, `catalog`, `preview` and `choose`.
+  - **Dashboard:**
+    - Hold to talk (button or Space), a Hands-free toggle, and voice replies on, all, or off, with the live transcript and what he's saying shown under the chat box.
+    - A new **Voice** tab: eight starting blends to play, a mixer (two voices, blend, speed, engine, your own test line), "Make this Jason's voice", and hands-free "only when I say Jason".
+    - The diagram gains **listen** and **speak** stations.
+  - **Jason's voice is a recipe** in `persona/voice.md` (Ian's file, read-only to Jason's tools): a blend of two Kokoro voices, so he isn't any stock speaker. `models/voices/jason-reference.wav` is rebuilt from it.
+  - **Safety:** sherpa-onnx exits the process on a bad config, so every model is checked before it's loaded. Voice failures leave text working.
+  - **Installer stage 3** does the same install from scratch, pinned, and checks the Visual C++ runtime.
+  - **New events:** `persona.voice.chosen`. Existing `percept.transcript.*`, `percept.turn.ended`, `percept.bargein` and `voice.direction|engine|bargein.*` are now emitted.
+  - **Verified with the real models:**
+    - Synthesized speech fed back through the recognizer comes out word for word.
+    - A spoken question goes round trip through the brain and back to audio.
+    - In Chromium with a fake microphone, push-to-talk, hands-free and choosing a voice all work.
+  - 93 tests in the default run plus 2 that use the real models when installed; they run on Ian's PC via `run-tests.cmd`.
+  - **Phase 4b (next):** an expressive GPU voice engine that renders emotion and nonverbals, backchannels, spoken "one sec" acknowledgments, and the blind listening test.
+
+## 2026-10-21
+
+- **Phase 3 built: hands (ADR-0011).**
+  - **What Jason can do now:**
+    - List, read and search files.
+    - Create new files.
+    - Overwrite files: asks first, and the old version is backed up to `data/backups/`.
+    - Move things to the Recycle Bin.
+    - Open files, folders and simple apps.
+    - Set, list and cancel reminders: a pop-up, a chat message and a dashboard notification. Missed ones fire at startup.
+    - Run Python scripts in a sandbox.
+    - Knows the date and time.
+  - **L3:** each deliberate step is now an ACT loop with grammar-constrained JSON tool choice. A plain tool request skips planning. The fast path escalates "needs tools", and the router sends file, reminder and app requests straight to tools.
+  - **L4:** a capability catalog plus one pipeline (validate → L7 decision → ask Ian ↺ → audit pre-record → run with timeout → result), a per-request tool budget, and template summaries and questions.
+  - **L7:**
+    - Path scopes with `~` and `{jason}`.
+    - Allowed folders: Documents, Desktop, Downloads, Pictures, Videos, Music, and the Jason folder.
+    - A wider deny list: keys, `.ssh`, `AppData`, `.env`.
+    - The Jason folder is read-only to his tools except `workspace/`.
+    - Grants: standing (`data/grants.json`), session, and once. Decision steps 6–8, revocable.
+    - Audit `tail()`. Every answer, grant and revoke is audited.
+  - **Sandbox:** isolated portable Python, an audit hook installed before the script runs, a Windows Job Object (one process, 1 GB), a time limit, and an output cap. Blocked attempts are reported as failures with the reason.
+  - **Channel:** `/v1/answer`, `/v1/tools`, `/v1/grants/revoke`, `/v1/reminders/cancel`. Typing "yes", "no", "always" or "for this session" answers a pending question.
+  - **Dashboard:** a permission card with Yes, this once / Yes, until restart / Always / No; reminder pop-ups with a chime and a browser notification; a new **Tools** view (reminders, the permissions you've given with Revoke, what he did from the audit log, what he can do). Waiting for an answer shows on the step; tool tags say "you allowed" or "not allowed".
+  - **L0:** model servers are now held in a kill-on-close Job Object, so they can't outlive the core. A leftover server from an earlier crash is stopped at startup.
+  - New event `clock.reminder.fired`.
+  - Prompts: `base` v4 (tools in his can-do list), `reason_fast` v4, `plan` v2, `draft` v2 (say what you touched), `critique` v2 (checks claims against the tool notes), new `act` v1.
+  - 80 tests, covering every Phase 3 exit criterion: list, read and write in one request with a full trace and audit; overwrite asks, and Always becomes a revocable grant; a sandboxed script writing outside its scope fails and is reported; the audit chain verifies after 1,000 entries.
+  - Deferred to Phase 3b: the L2 semantic memory store, and reading `.docx`/`.pdf`.
+- **Character pass 2** (from the benchmark's character check, 9/12):
+  - `base` v3 adds tone examples, bans question-back endings ("What's on your mind?") and quoting his own instructions, and puts the current date and time last in every prompt, so the prompt cache holds. Ian asked for a clock.
+  - `reason_fast` v3: missing facts aren't a reason to escalate.
+  - Code: a reply that was only a tag gets one visible retry. "How can I help?"-style endings are stripped as sign-offs.
+  - The benchmark also flags empty replies, question-back endings and parroted instructions.
+- **Character fixes from Ian's first real conversation.**
+  - The problems: Jason fell back on stock-assistant lines ("My responses are based on programming and data, not personality traits", three times running). He denied having a point of view. He offered to "look it up" while offline, and said he can't edit his memory, though he can. He guessed at Tron's plot twice. He ignored "wit, set to 75%" as feedback.
+  - Prompts: `base` v2 adds Being yourself (no stock-AI disclaimers; answer questions about his nature honestly; settings talk is feedback), an explicit can/can't list (edits his own notes; no internet, never offers to look things up), and Honesty (say "I don't know" the first time; never repeat a sentence). `reason_fast` v2 includes a worked "wit at 75%" feedback example.
+  - L1: feedback detection now catches "be funnier", "more blunt", "wit at 75%", "new setting: …" and "from now on".
+  - L5 Shaper: new `no_repeat` (drops a sentence that matches one of his last 6 replies) and `no_disclaimer` (drops stock-AI disclaimers). Neither ever drops the first sentence. Both are recorded as soft rules `no_repeat` and `knows_himself`, plus `dont_guess`, and voice-contract pairs 031–033 come from the real transcript.
+  - L2: working memory is now the current conversation only. A pause of 2 hours or more starts a new one; older turns are still recalled by search, not replayed.
+  - L3: unsure routes no longer wait for the CPU router model (ADR-0010 addendum).
+  - Benchmark: adds a character check that replays Ian's conversation against the real model. A PASS now also needs at least 11 of 12 clean turns.
+  - 62 tests.
+- **Chat box cursor fix.** The input was rebuilt whenever its redraw signature changed (first keystroke, model-status polls every 1.5 s), which reset the caret to the start. It's now created once and never replaced; status changes only update its hint text and enabled state, and it's never disabled while focused. Verified in a browser: 45 characters typed over 8 s of live updates plus a mid-word edit, with the caret and the element unchanged throughout.
+- **Phase 2 built (A mind that talks).**
+  - L0 `ModelSupervisor` + `LlamaCppProvider`: loopback llama-server, streaming, JSON schemas, thinking filter.
+  - L1 text perception with router hints.
+  - L2 working + episodic memory (SQLite, FTS5).
+  - L3 stage machine: heuristic router with small-model fallback; fast path with escalation; plan → reason → draft → critique ↺ revise; bounds; cancel; versioned prompts.
+  - L5 streaming Shaper and living persona store + gate (scope, rate, size, pinned, contradiction, regression).
+  - L4/L7 permission path with a hash-chained audit log.
+  - Chat channel (`:7342`) with the dashboard chat box and `python -m jason.chat`; dashboard Stop button (kill switch); model-loading banner.
+  - Installer stage 2 pinned to llama.cpp b11803 CUDA 13.4 (GitHub SHA-256) + Qwen3 GGUFs (HF SHA-256), with a driver ≥ 580 check.
+  - `benchmark-jason.cmd`.
+  - New event `voice.first_words`.
+  - ADR-0010.
+  - 57 tests, including a browser run of a full conversation and the supervisor launching real processes.
+- **Dashboard flicker fixed.**
+  - Cause: the page was torn down and rebuilt on every event, and the process-brain diagram was redrawn a frame later, so it blanked (20 blank frames per 12 s).
+  - Now: named slots update in place, only when their content changes, and always synchronously. The pulse keeps one rhythm across redraws; new steps fade in once; the diagram and the answer line have fixed heights; the permission prompt floats instead of pushing the page; open artifacts and the Events filter keep their state.
+  - Measured over 45 s: 0 blank frames, 0 layout shifts, 0 pulse restarts.
+- **Phase 1 built (Spine and Window).**
+  - Schema → Python/TS type generator.
+  - L0: ULID ids, publish-time validation, EventBus with secret denylist and subscriber isolation, async NDJSON log with rotation, content-addressed artifacts, ConfigLoader (paths can't leave the folder), SecretStore (Windows Credential Manager), EgressGuard (blocks non-loopback sockets and DNS, strips proxy env, and disables urllib's registry proxy), HardwareProbe (nvidia-smi/CIM → profile, Blackwell CUDA 12.8 note), Host with sentinel kill/stop.
+  - Fake brain: scenarios a–g.
+  - L6: tailing ingest with seq-gap detection, SQLite store, derived spans, live state, loopback HTTP API + SSE.
+  - Dashboard: Now / Traces / Events, an ink-thread process-brain view with tool tags, revise loops, artifacts, and replay.
+  - Launchers: `install-jason.cmd` (portable Python, the only network step), `start-`, `stop-`, `kill-`, `run-tests.cmd`.
+  - 34 tests pass.
+- Hardware confirmed: RTX 5070 Ti 16 GB → `gpu-16` (ADR-0009 addendum, VRAM budget, draft `models/manifest.toml`).
+- Event registry moved to `schema/events.schema.json` (canonical); policy file is now `config/policy.toml`.
+- ADR-0006 spike result: no framework; plain TS + own SVG layout.
+- **ADR-0009 accepted: fully offline, self-contained in the project folder.** No network at runtime (policy + socket guard + localhost-only runtimes); portable runtimes in `runtime/`, weights in `models/` with a checksummed manifest, all state in `data/`. Local engines replace ADR-0008's cloud shortlist. Hardware profiles; disk budget ≤ 35 GB. `net.*` capabilities removed. Latency budget re-based for local; voice TTFT 1.4 s (1.2 s stretch). Added principle P9. Model-benchmark ADR renumbered to 0010.
+- **Added `CLAUDE.md`:** base framework instructions; Claude is project director with decision authority, Ian has veto.
+- **ADR-0008 accepted: voice as a directed performance.** Kept the cascade (text brain stays visible). Added L5 `Director` (per-sentence emotion/pace/emphasis/nonverbals), `VoiceEngine` (expressive streaming TTS, Jason's designed voice, cloud primary + local fallback; replaces `Synthesizer`), `Duplex` (barge-in, backchannels), and L1 `TurnDetector` (semantic end-of-turn). Voice TTFT target tightened to 1.2 s. Phase 4 rewritten. Native speech-to-speech as the main brain rejected. Model-choice ADR renumbered to 0009.
+- **Phase 0 closed.** Ian delegated the remaining decisions; all made and recorded.
+- ADR-0005 and ADR-0006 accepted as proposed. Q1–Q3, Q6 resolved.
+- `voice-contract.md` → v1.0: persona kept, pairs 021–030 added.
+- Tier-2 no-prompt default confirmed in `permissions-model.md` with rationale and a review trigger.
+- Latency budget accepted as-is; numbers become real at Phase 2 exit measurement.
+- Added `events.schema.json` (every event type with payload schema) and `docs/08-phase1-kickoff.md`.
+- `REMAINDER.md` rewritten as the Phase 1 entry point.
+- **ADR-0007 accepted: self-evolving persona.** Persona split into fixed Core and Jason-editable Living layer (`persona/living.md`), with scope/contradiction/regression/rate checks, full versioning, one-click revert, pinning, and a drift alarm. Wired into L3 (feedback + reflection), L4 (`jason.persona.*`), L5 (`PersonaStore`, `PersonaGate`, `DriftMonitor`), L6 (Persona view + API), L7 (persona policy). Model-choice ADR renumbered to 0008.
+
+## 2026-10-19 (later)
+
+- Drafted `voice-contract.md` v0.1: persona, 8 hard rules with detection patterns, 8 soft rules, pairs 001–020, system utterances, lint spec. Awaiting Ian's rewrite of the persona and approval of pairs.
+- Proposed ADR-0005 (Python core + TypeScript dashboard; NDJSON event log) and ADR-0006 (small SPA with DAG layout library). Both await accept/reject.
+- Added `REMAINDER.md` — the Phase 0 → Phase 1 handoff list.
+
+## 2026-10-19
+
+- Initial design framework created.
+- Established the L0–L7 layer stack (ADR-0001).
+- Adopted event-sourced tracing as the observability backbone (ADR-0002).
+- Adopted two-speed cognition: fast path and deliberate path sharing one mind (ADR-0003).
+- Adopted a provider-agnostic model adapter layer (ADR-0004).
+- Wrote per-layer specs, cross-cutting specs (events, permissions, latency, contracts), roadmap, glossary, and open-questions log.

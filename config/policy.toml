@@ -1,0 +1,62 @@
+# L7 policy (L7 §5). TOML instead of YAML so it loads with Python's standard library.
+# Changing [scopes.hosts], [tiers], or anything marked Ian-only is a tier 4 change (ADR-0009, permissions-model.md).
+version = 1
+
+[tiers]
+default_max = 2
+
+[scopes.paths]                # ADR-0011 §2. "~" = Ian's home folder, "{jason}" = this project folder.
+# Tier ≤ 2 actions here run without asking. Anywhere else, Jason asks first.
+allow = ["{jason}/**", "~/Documents/**", "~/Desktop/**", "~/Downloads/**", "~/Pictures/**", "~/Videos/**", "~/Music/**"]
+# Never, not even to read.
+deny  = ["**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/AppData/**", "**/*.pem", "**/*.key", "**/id_rsa*",
+         "**/id_ed25519*", "**/*.kdbx", "**/.env"]
+# Jason's own folder is read-only to his tools (so he can't edit his code, policy, or persona around the gate)...
+deny_write = ["{jason}/**"]
+# ...except his workspace.
+writable = ["{jason}/workspace/**"]
+# These folders themselves can never be binned, whatever grant exists (ADR-0013 §3). What's inside them can.
+# Exact paths, not subtrees. Binning any other folder always asks first.
+protected = ["~", "~/Documents", "~/Desktop", "~/Downloads", "~/Pictures", "~/Videos", "~/Music", "~/OneDrive*",
+             "{jason}", "{jason}/workspace", "?:", "/"]
+
+[scopes.apps]                 # app.open by name (ADR-0011 §3). Files and folders use the path scopes above.
+allow = ["notepad", "calc", "explorer", "mspaint", "wordpad", "snippingtool", "control", "ms-settings:", "taskmgr"]
+
+[scopes.hosts]
+allow = []                   # offline (ADR-0009). Ian only.
+
+[scopes.interpreters]
+allow = ["python"]
+
+[sandbox]                     # proc.run_script (ADR-0011 §4)
+timeout_s = 20
+max_timeout_s = 120
+memory_mb = 1024
+max_output_chars = 20000
+
+[bounds]
+max_steps_per_request = 12
+max_critique_loops = 2
+soft_request_ms = 60000
+hard_request_ms = 180000
+
+[budgets]
+tool_calls_per_request = 20
+# no token/cost budgets: models are local (ADR-0009); GPU time is tracked by L6 instead
+
+[escalation]
+always_deliberate = ["task_tool", "task_multi"]
+always_critique   = ["task_tool", "task_multi"]
+always_confirm_capabilities = ["fs.delete_permanent", "proc.run_shell"]
+# How long an unsure route waits for the small CPU router model. 0 = don't wait: unsure messages take the
+# fast path, which escalates itself when a question turns out to be hard. On Ian's PC it took >1.2 s (2026-10-21).
+router_model_ms = 0
+
+[persona]                    # ADR-0007
+living_max_words = 600
+max_edits_per_day = 5
+max_lines_per_edit = 3
+reflection_every_exchanges = 25
+regression_max_hard_rule_delta_pts = 5
+regression_max_length_growth_pct = 20
