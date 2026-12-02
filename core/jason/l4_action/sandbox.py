@@ -23,7 +23,7 @@ def python_exe(root: Path) -> str:
     if os.name == "nt" and portable.exists():
         return str(portable)
     if getattr(sys, "frozen", False):  # inside Truly.exe, sys.executable is Truly.exe itself, not a Python
-        raise ToolError("scripts need Jason's portable Python in runtime/python; run install-jason.cmd")
+        raise ToolError("scripts need Truly's portable Python in runtime/python; run install-jason.cmd")
     return sys.executable
 
 

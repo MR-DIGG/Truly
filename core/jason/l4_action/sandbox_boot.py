@@ -86,7 +86,7 @@ def block(msg):
         sys.__stderr__.flush()
     except Exception:  # noqa: BLE001
         pass
-    raise PermissionError("Blocked by Jason's sandbox: " + msg)
+    raise PermissionError("Blocked by Truly's sandbox: " + msg)
 
 
 def _paths(args):

@@ -258,5 +258,5 @@ class Host:
 def main() -> None:
     os.environ.setdefault("PYTHONUTF8", "1")
     host = Host().boot()
-    print(f"Jason core running — profile {host.hardware.profile}, events -> {host.cfg.eventlog_dir}")
+    print(f"Truly core running — profile {host.hardware.profile}, events -> {host.cfg.eventlog_dir}")
     host.run_until_stopped()

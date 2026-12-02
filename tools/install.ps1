@@ -1,7 +1,7 @@
-# Jason installer (ADR-0009). The ONLY part of Jason that uses the network, and only when Ian runs it.
+# Truly installer (ADR-0009). The ONLY part of Truly that uses the network, and only when Ian runs it.
 #   Stage 1: portable Python            -> runtime\python
-#   Stage 2: Jason's brain (Phase 2)    -> runtime\llama.cpp + models\llm + models\router
-#   Stage 3: Jason's voice (Phase 4)    -> runtime\pylib (sherpa-onnx) + models\voice
+#   Stage 2: Truly's brain (Phase 2)    -> runtime\llama.cpp + models\llm + models\router
+#   Stage 3: Truly's voice (Phase 4)    -> runtime\pylib (sherpa-onnx) + models\voice
 #   Stage 4: GPU voice (optional)       -> runtime\voicegpu (PyTorch CUDA + qwen-tts) + models\voice\tts\qwen3-tts-voicedesign
 # Every download is checked against a published SHA-256 before it's used:
 #   llama.cpp: pinned below from GitHub's release metadata (build b11803)
@@ -57,7 +57,7 @@ $VoiceFiles = @(
      Url = "$SherpaRel/asr-models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25.tar.bz2"; Bytes = 463945198;
      Sha = "0ae73a41cd51599dc7cac9ac083d9d35de53d762ca45923505fde47a3751814b"; What = "speech recognition (NVIDIA Nemotron)" },
   @{ Name = "kokoro-multi-lang-v1_0.tar.bz2"; Url = "$SherpaRel/tts-models/kokoro-multi-lang-v1_0.tar.bz2"; Dir = "models\voice\tts";
-     Bytes = 349906910; Sha = "c5f7e2d2caf082bc1d20fb70334a61d99d20b484500aad32e7cf84c128ea3298"; What = "Jason's voice (Kokoro)" },
+     Bytes = 349906910; Sha = "c5f7e2d2caf082bc1d20fb70334a61d99d20b484500aad32e7cf84c128ea3298"; What = "Truly's voice (Kokoro)" },
   @{ Name = "sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2"; Url = "$SherpaRel/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2";
      Dir = "models\voice\tts"; Bytes = 98336520; Sha = "2f3b88823cbbb9bf0b2477ec8ae7b3fec417b3a87b6bb5f256dba66f2ad967cb";
      What = "alternative voice engine (Kyutai Pocket TTS)" },
@@ -101,7 +101,7 @@ function Assert-Sha($path, $expected) {
 function Free-GB { [math]::Round((Get-Item $Root).PSDrive.Free / 1GB, 1) }
 
 Say ""
-Say "Jason installer" "White"
+Say "Truly installer" "White"
 Say "Folder: $Root"
 Say "Free space: $(Free-GB) GB"
 Say ""
@@ -130,10 +130,10 @@ if (-not (Test-Path (Join-Path $PyDir "python.exe"))) {
 # =========================================================== stage 2
 $installed = Join-Path $Root "models\installed.toml"
 if (Test-Path $installed) {
-  Say "Stage 2: Jason's brain is already installed (models\installed.toml). Delete that file to reinstall." "DarkGray"
+  Say "Stage 2: Truly's brain is already installed (models\installed.toml). Delete that file to reinstall." "DarkGray"
 } else {
 
-Say "Stage 2: Install Jason's brain." "White"
+Say "Stage 2: Install Truly's brain." "White"
 
 # --- GPU + driver check (CUDA 13 needs driver 580 or newer)
 $smiPath = (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue).Source
@@ -150,7 +150,7 @@ $gpu = $gpuLine.Split(",") | ForEach-Object { $_.Trim() }
 $driverMajor = [int]($gpu[2].Split(".")[0])
 Say "GPU: $($gpu[0]), $([math]::Round([int]$gpu[1]/1024)) GB, driver $($gpu[2])"
 if ($driverMajor -lt $MinDriver) {
-  Say "Your NVIDIA driver is $($gpu[2]). Jason's GPU runtime (CUDA 13.4, needed for RTX 50-series cards) needs driver $MinDriver or newer." "Red"
+  Say "Your NVIDIA driver is $($gpu[2]). Truly's GPU runtime (CUDA 13.4, needed for RTX 50-series cards) needs driver $MinDriver or newer." "Red"
   Say "Update it with the NVIDIA App or from nvidia.com/drivers, restart, then run this again." "Red"
   exit 1
 }
@@ -207,11 +207,11 @@ foreach ($p in $plan) {
   Assert-Sha $dest $p.Sha
 }
 
-# --- tell Jason what's installed (ModelSupervisor reads this)
+# --- tell Truly what's installed (ModelSupervisor reads this)
 $brain = $plan | Where-Object { $_.Model.Role -eq "brain" }
 $router = $plan | Where-Object { $_.Model.Role -eq "router" }
 @"
-# Written by tools\install.ps1 on $(Get-Date -Format o). Read by Jason's ModelSupervisor (ADR-0009, ADR-0010).
+# Written by tools\install.ps1 on $(Get-Date -Format o). Read by Truly's ModelSupervisor (ADR-0009, ADR-0010).
 [runtime]
 llama_server = "$($serverRel -replace '\\','/')"
 llama_build = "$LlamaBuild"
@@ -233,7 +233,7 @@ threads = 6
 "@ | Set-Content -Encoding UTF8 $installed
 
 Say ""
-Say "Jason's brain is installed." "Green"
+Say "Truly's brain is installed." "Green"
 Say "First start takes 20-60 seconds while the model loads onto the GPU; the dashboard shows progress."
 Say ""
 }  # end stage 2
@@ -241,7 +241,7 @@ Say ""
 # =========================================================== stage 3
 $voiceInstalled = Join-Path $Root "models\voice\installed.toml"
 if (Test-Path $voiceInstalled) {
-  Say "Stage 3: Jason's voice is installed (models\voice\installed.toml). Delete that file to reinstall." "DarkGray"
+  Say "Stage 3: Truly's voice is installed (models\voice\installed.toml). Delete that file to reinstall." "DarkGray"
   if (-not (Select-String -Path $voiceInstalled -Pattern '^\[tts\.supertonic\]' -Quiet)) {
     Say "Adding the Supertonic voice engine ($([math]::Round($Supertonic.Bytes / 1MB)) MB): ten voices that can laugh and sigh." "White"
     $dir = Join-Path $Root $Supertonic.Dir
@@ -255,7 +255,7 @@ if (Test-Path $voiceInstalled) {
     Say "Supertonic added." "Green"
   }
 } else {
-Say "Stage 3: Install Jason's voice (speech in and out, all on your CPU)." "White"
+Say "Stage 3: Install Truly's voice (speech in and out, all on your CPU)." "White"
 if (-not (Test-Path (Join-Path $env:SystemRoot "System32\msvcp140.dll"))) {
   Say "The Microsoft Visual C++ runtime isn't installed, and the voice engine needs it." "Yellow"
   Say "Install 'Microsoft Visual C++ Redistributable (x64)' from Microsoft, then run this again." "Yellow"
@@ -333,7 +333,7 @@ dir = "models/voice/tts/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 "@ | Set-Content -Encoding UTF8 $voiceInstalled
 
 Say ""
-Say "Jason's voice is installed." "Green"
+Say "Truly's voice is installed." "Green"
 }  # end stage 3
 
 # =========================================================== stage 4 (optional): GPU voice
@@ -342,18 +342,18 @@ $VgPy = Join-Path $VgDir "python\python.exe"
 if (Select-String -Path $voiceInstalled -Pattern '^\[tts\.qwen\]' -Quiet) {
   Say "Stage 4: the GPU voice is installed. Remove the [tts.qwen] section of models\voice\installed.toml to reinstall." "DarkGray"
   Say ""
-  Say "All set. Start Jason with Truly.exe." "Green"
+  Say "All set. Start Truly with Truly.exe." "Green"
   exit 0
 }
 Say ""
 Say "Stage 4 (optional): the GPU voice." "White"
 Say "Qwen3-TTS VoiceDesign turns a written description into a voice: any accent, age or attitude, with real acting"
-Say "(laughs, sighs, whispers, tone). Jason uses it to change his own voice. It shares the GPU with his brain:"
+Say "(laughs, sighs, whispers, tone). Truly uses it to change her own voice. It shares the GPU with her brain:"
 Say "about 4.5 GB of video memory while running; the brain's memory cache is compressed to make room."
 Say "Download: PyPI packages + PyTorch CUDA (about 3 GB) and the model (about 4.5 GB). About 12 GB on disk."
 if (((Free-GB) - 12) -lt 15) { Say "Skipping: less than 15 GB would be left free. Free some space and run this again." "Yellow"; exit 0 }
 $answer = Read-Host "Install the GPU voice? [y/N]"
-if (-not ($answer -match '^[Yy]')) { Say "Skipped. Jason uses the CPU voices. Run this again any time to add it."; exit 0 }
+if (-not ($answer -match '^[Yy]')) { Say "Skipped. Truly uses the CPU voices. Run this again any time to add it."; exit 0 }
 
 # --- a separate Python for PyTorch (never mixed into the core's runtime)
 if (-not (Test-Path $VgPy)) {
@@ -431,5 +431,5 @@ if ((Test-Path $installed) -and -not (Select-String -Path $installed -Pattern '^
 }
 
 Say ""
-Say "The GPU voice is installed. Start Jason with Truly.exe; the dashboard's Voice tab shows it loading." "Green"
+Say "The GPU voice is installed. Start Truly with Truly.exe; the dashboard's Voice tab shows it loading." "Green"
 Say 'Then describe his voice there, or just ask him in chat ("talk with a London accent").' "Green"

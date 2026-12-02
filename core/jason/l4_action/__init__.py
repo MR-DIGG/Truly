@@ -72,9 +72,9 @@ REGISTRY: dict[str, Capability] = {c.name: c for c in [
          {"code": ("str", True, "python source"), "timeout_s": ("num", False, "default 20, max 120")},
          executor="sandbox"),
     _cap("jason.persona.edit", 2, "reversible", 2000,
-         "Add one line to Jason's living persona (persona/living.md); gated by ADR-0007 checks."),
+         "Add one line to Truly's living persona (persona/living.md); gated by ADR-0007 checks."),
     _cap("jason.voice.edit", 2, "reversible", 2000,
-         "Change the voice Jason speaks in (always / session / reply); permanent changes are versioned and revertible, "
+         "Change the voice Truly speaks in (always / session / reply); permanent changes are versioned and revertible, "
          "Ian can lock it (ADR-0014)."),
 ]}
 

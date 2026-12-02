@@ -40,7 +40,7 @@ def main() -> None:
     threading.Thread(target=retention.run, name="retention", daemon=True).start()
     server = serve(app, cfg.observe_host, cfg.observe_port)
     url = f"http://{cfg.observe_host}:{cfg.observe_port}/"
-    print(f"Jason observe: dashboard at {url}")
+    print(f"Truly observe: dashboard at {url}")
     if args.open:
         webbrowser.open(url)
     try:

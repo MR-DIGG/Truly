@@ -208,7 +208,7 @@ class Run:
 
     def plan(self, steps: list[dict], ms: float = 1400) -> None:
         s = self.span()
-        prompt = "SYSTEM: You are Jason (Core persona + living persona)...\nTASK: decompose into ≤8 steps.\n"
+        prompt = "SYSTEM: You are Truly (Core persona + living persona)...\nTASK: decompose into ≤8 steps.\n"
         out = "\n".join(f"{st['id']}: {st['goal']}" for st in steps)
         self.model_call(s, "plan", 1850, 120, ms, prompt, out)
         self.emit("brain.plan.created", {"steps": steps, "model": BRAIN, "prompt_version": PV, "tokens": 120,
@@ -239,7 +239,7 @@ def scenario_a(r: Run) -> None:
     r.route("chit_chat", "fast", 0.97, "greeting, no task")
     s = r.step("s1", "reply to greeting")
     reply = "Morning. What are we doing?"
-    r.model_call(s, "s1", 1650, 9, 190, "SYSTEM: Jason persona...\nUSER: morning", reply)
+    r.model_call(s, "s1", 1650, 9, 190, "SYSTEM: Truly persona...\nUSER: morning", reply)
     r.step_done(s, "s1", "content", 290, "Greeting reply, 6 words")
     r.express(reply, "chit_chat", emotions=["warm"])
     r.commit("fast", reply, 0.05)
@@ -260,12 +260,12 @@ def scenario_b(r: Run) -> None:
             {"id": "s3", "goal": "summarize each folder's README", "needs_tool": "fs.read_file", "done_when": "one line per folder"}])
     s2 = r.step("s2", "list folders under Projects")
     r.tool(s2, "s2", "fs.list_dir", "C:/Users/iguth/Documents/Claude/Projects/**", 1, "none", 40,
-           "Listed 7 folders under Projects", "Jason/\nCriter-Ian/\narchive/\n...")
+           "Listed 7 folders under Projects", "Truly/\nCriter-Ian/\narchive/\n...")
     r.step_done(s2, "s2", "tool", 120, "7 folders found")
     s3 = r.step("s3", "summarize each folder's README")
     r.tool(s3, "s3", "fs.read_file", "C:/Users/iguth/Documents/Claude/Projects/*/README.md", 1, "none", 90,
-           "Read 5 READMEs (2 folders have none)", "# Jason\n...\n# Criter-Ian\n...")
-    r.model_call(s3, "s3", 3900, 160, 1800, "SYSTEM...\nSummarize each README in one line", "Jason — layered local AI...\n")
+           "Read 5 READMEs (2 folders have none)", "# Truly\n...\n# Criter-Ian\n...")
+    r.model_call(s3, "s3", 3900, 160, 1800, "SYSTEM...\nSummarize each README in one line", "Truly — layered local AI...\n")
     r.step_done(s3, "s3", "content", 1950, "One-line summaries for 5 folders")
     text = "Done — 7 folders, 5 with READMEs. Summaries are below; archive and scratch have none."
     r.draft(text)
@@ -278,14 +278,14 @@ def scenario_b(r: Run) -> None:
 
 def scenario_c(r: Run) -> None:
     """Deliberate, 3 steps, one tool call."""
-    r.perceive("what's the biggest file in the Jason folder and what is it?")
+    r.perceive("what's the biggest file in the Truly folder and what is it?")
     r.recall(hits=2, deliberate=True)
     r.route("task_tool", "deliberate", 0.93, "needs filesystem access")
     r.plan([{"id": "s1", "goal": "list files with sizes", "needs_tool": "fs.list_dir", "done_when": "sizes known"},
             {"id": "s2", "goal": "identify the largest file", "done_when": "one file chosen"},
             {"id": "s3", "goal": "describe what it is", "done_when": "one-line description"}])
     s1 = r.step("s1", "list files with sizes")
-    r.tool(s1, "s1", "fs.list_dir", "C:/Users/iguth/Documents/Claude/Projects/Jason/**", 1, "none", 35,
+    r.tool(s1, "s1", "fs.list_dir", "C:/Users/iguth/Documents/Claude/Projects/Truly/**", 1, "none", 35,
            "Listed 52 files, 1.9 MB total", "schema/events.schema.json 61204\n...")
     r.step_done(s1, "s1", "tool", 110, "52 files listed with sizes")
     s2 = r.step("s2", "identify the largest file")
@@ -294,7 +294,7 @@ def scenario_c(r: Run) -> None:
     s3 = r.step("s3", "describe what it is")
     r.model_call(s3, "s3", 2700, 40, 800, "SYSTEM...\nDescribe file", "The machine-readable registry of every event type.")
     r.step_done(s3, "s3", "content", 820, "Described the event registry")
-    text = "`schema/events.schema.json`, 61 KB — the registry of every event Jason can emit. Everything else is under 30 KB."
+    text = "`schema/events.schema.json`, 61 KB — the registry of every event Truly can emit. Everything else is under 30 KB."
     r.draft(text)
     r.critique("accept", 0, [("answers_the_question", True, ""), ("facts_supported", True, "sizes from fs.list_dir"),
                              ("policy_ok", True, ""), ("voice_hard_rules", True, "")])
@@ -343,11 +343,11 @@ def scenario_e(r: Run) -> None:
     r.plan([{"id": "s1", "goal": "read drafts/README.md", "needs_tool": "fs.read_file", "done_when": "content loaded"},
             {"id": "s2", "goal": "overwrite README.md", "needs_tool": "fs.overwrite_file", "done_when": "written"}])
     s1 = r.step("s1", "read drafts/README.md")
-    r.tool(s1, "s1", "fs.read_file", "C:/Users/iguth/Documents/Claude/Projects/Jason/drafts/README.md", 1, "none", 8,
-           "Read drafts/README.md (4.1 KB)", "# Jason\n...")
+    r.tool(s1, "s1", "fs.read_file", "C:/Users/iguth/Documents/Claude/Projects/Truly/drafts/README.md", 1, "none", 8,
+           "Read drafts/README.md (4.1 KB)", "# Truly\n...")
     r.step_done(s1, "s1", "tool", 60, "Loaded new README (4.1 KB)")
     s2 = r.step("s2", "overwrite README.md")
-    r.tool(s2, "s2", "fs.overwrite_file", "C:/Users/iguth/Documents/Claude/Projects/Jason/README.md", 3, "irreversible", 12,
+    r.tool(s2, "s2", "fs.overwrite_file", "C:/Users/iguth/Documents/Claude/Projects/Truly/README.md", 3, "irreversible", 12,
            "Overwrote README.md (4.1 KB)", "ok", ask=True)
     r.step_done(s2, "s2", "tool", 80, "README.md replaced after Ian allowed once")
     text = "Done — `README.md` now has the drafts version. The old one isn't kept, so say if you want it back from the trace."
@@ -369,7 +369,7 @@ def scenario_f(r: Run) -> None:
             {"id": "s3", "goal": "read config-c", "needs_tool": "fs.read_file", "done_when": "read"}])
     for sid, name, ok in (("s1", "config-a.toml", True), ("s2", "config-b.toml", True), ("s3", "config-c.toml", False)):
         s = r.step(sid, f"read {name}")
-        good = r.tool(s, sid, "fs.read_file", f"C:/Users/iguth/Documents/Claude/Projects/Jason/config/{name}", 1, "none", 15,
+        good = r.tool(s, sid, "fs.read_file", f"C:/Users/iguth/Documents/Claude/Projects/Truly/config/{name}", 1, "none", 15,
                       f"Read {name}", "timeout = 30\ntokne = \"x\"" if name == "config-b.toml" else "ok = true",
                       ok=ok, error="access denied")
         if good:

@@ -169,6 +169,6 @@ def _popup(r: dict) -> None:
         when = datetime.fromtimestamp(r["due"]).strftime("%H:%M")
         note = f"\n\n(This was due at {when}; I was off then.)" if r.get("missed") else ""
         # MB_OK | MB_ICONINFORMATION | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST
-        ctypes.windll.user32.MessageBoxW(0, r["text"] + note, "Jason: reminder", 0x0 | 0x40 | 0x1000 | 0x10000 | 0x40000)
+        ctypes.windll.user32.MessageBoxW(0, r["text"] + note, "Truly: reminder", 0x0 | 0x40 | 0x1000 | 0x10000 | 0x40000)
     except Exception:  # noqa: BLE001
         pass
