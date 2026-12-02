@@ -344,6 +344,8 @@ class ModelSupervisor:
         except (OSError, ValueError):
             return
         name = Path(str(self.server_exe)).name if self.server_exe else "llama-server"
+        if name.endswith(".py"):  # tests: a Python stand-in, which Windows lists by its interpreter's name
+            name = Path(sys.executable).name
         if pid != os.getpid() and self._winjob.process_matches(pid, name):
             try:
                 os.kill(pid, signal.SIGTERM)
