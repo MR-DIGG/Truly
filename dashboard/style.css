@@ -275,7 +275,11 @@ li.lvl-error .ev-type { color: var(--err); }
 .tools-list li:has(.t-kind) { grid-template-columns: auto auto 1fr; }
 .t-what { min-width: 0; overflow-wrap: anywhere; }
 .t-tier { font-size: 13px; color: var(--fg-2); white-space: nowrap; }
-.t-tier.tier-3, .t-tier.tier-4 { color: var(--warn); font-weight: 700; }
+.t-tier.eff-change, .t-tier.eff-remove, .t-tier.conn-new, .t-tier.conn-changed { color: var(--warn); font-weight: 700; }
+.t-tier.conn-on { color: var(--ok, var(--fg-1)); font-weight: 700; }
+.tools-list li.conn > div > .t-tier { margin-left: 10px; }
+.tools-list li.conn { display: block; list-style: none; }
+.tools-list li.conn .tools-list { margin-top: 6px; }
 .muted { color: var(--fg-2); margin: 0; }
 li.lvl-warn .t-kind { color: var(--warn); }
 
