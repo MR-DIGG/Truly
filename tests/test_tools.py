@@ -51,6 +51,9 @@ class ToolRig(Rig):
         self.outside.mkdir()
         paths = self.gov.policy["scopes"]["paths"]
         paths["allow"] = paths["allow"] + [str(self.home).replace("\\", "/") + "/**"]
+        # "Elsewhere" must be outside every scope, even on a Windows runner where temp is on a local drive and the
+        # default read scope ("?:/**", ADR-0017) would cover it. Tests of the read scope set it themselves.
+        paths["read"] = []
         self.fired: list[dict] = []
         self.reminders = Reminders(self.data / "reminders.json", on_fire=self.fired.append, popup=False)
         self.opened: list[str] = []
@@ -210,6 +213,8 @@ class TestScopes(unittest.TestCase):
         src = Path(__file__).resolve().parent.parent / "config" / "policy.toml"
         (self.root / "config" / "policy.toml").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         self.gov = Governance(self.root, self.root / "data", load_policy(self.root))
+        self.assertEqual(self.gov.policy["scopes"]["paths"]["read"], ["?:/**"], "shipped default: every local drive")
+        self.gov.policy["scopes"]["paths"]["read"] = []    # these tests are about the other scopes
 
     def d(self, cap, path):
         c = REGISTRY[cap]

@@ -32,6 +32,8 @@ def norm(p):
     p = os.fspath(p)
     if p.replace("\\", "/").startswith("//"):
         block("network and device paths aren't allowed: " + p)   # before realpath, which would reach the network
+    if len(p) > 1 and p[1] == ":" and p[0].upper() in NET_DRIVES:
+        block("network drives aren't allowed: " + p)              # a mapped drive is the network under a letter
     if not os.path.isabs(p):
         p = os.path.join(os.getcwd(), p)
     return os.path.realpath(p).replace("\\", "/").lower().rstrip("/")
@@ -41,6 +43,7 @@ def norm_pat(p):
     return p.replace("\\", "/").lower()
 
 
+NET_DRIVES = {d.upper() for d in CFG.get("network_drives", [])}
 SCRATCH = norm(CFG["scratch"])
 READ_ALLOW = [norm_pat(p) for p in CFG["read_allow"]]
 DENY = [norm_pat(p) for p in CFG["deny"]]

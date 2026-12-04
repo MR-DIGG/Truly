@@ -24,6 +24,10 @@ def load_policy(root: Path) -> dict:
     return data
 
 
+# ADR-0017 §1: look-only access to every local drive, unless policy.toml says otherwise ("read = []" turns it off).
+DEFAULT_READ = ["?:/**"]
+
+
 @dataclass
 class Decision:
     decision: str        # allow | deny | ask
@@ -64,7 +68,23 @@ def odd_path(path: str) -> str | None:
     tail = s[2:] if len(s) > 1 and s[1] == ":" else s
     if ":" in tail:
         return "paths with ':' after the drive (alternate data streams) aren't allowed"
+    if len(s) > 1 and s[1] == ":" and drive_type(s[0]) == "network":
+        return f"{s[0].upper()}: is a network drive, and Truly is offline"   # ADR-0017 §2
     return None
+
+
+_DRIVE_TYPES = {0: "unknown", 1: "none", 2: "removable", 3: "fixed", 4: "network", 5: "cd", 6: "ramdisk"}
+
+
+def drive_type(letter: str) -> str:
+    """What kind of drive a letter is (Windows); "fixed" elsewhere, so tests and non-Windows behave like a local disk.
+    GetDriveTypeW only reads the drive table: it never touches the drive or the network."""
+    import os
+    if os.name != "nt" or not letter.isalpha():
+        return "fixed"
+    import ctypes
+    code = ctypes.windll.kernel32.GetDriveTypeW(f"{letter.upper()}:\\")
+    return _DRIVE_TYPES.get(int(code), "unknown")
 
 
 def expand_pattern(pat: str, root: Path) -> str:
@@ -164,7 +184,10 @@ class Governance:
         return self.kill_file.exists()
 
     def _paths(self, key: str) -> list[str]:
-        return list(self.policy.get("scopes", {}).get("paths", {}).get(key, []))
+        paths = self.policy.get("scopes", {}).get("paths", {})
+        if key == "read" and "read" not in paths:
+            return list(DEFAULT_READ)   # policies written before ADR-0017 have no read line: Ian asked for this
+        return list(paths.get(key, []))
 
     def path_allowed(self, path: str, *, write: bool) -> tuple[bool, str]:
         """For the sandbox and executors: may this canonical path be read (or written) without asking?"""
@@ -173,6 +196,8 @@ class Governance:
         if write and path_matches(path, self._paths("deny_write"), self.root) and \
                 not path_matches(path, self._paths("writable"), self.root):
             return False, "read-only to Truly's tools"
+        if not write and path_matches(path, self._paths("read"), self.root):
+            return True, "in a read-only folder"
         return path_matches(path, self._paths("allow"), self.root), "in an allowed folder"
 
     def decide(self, capability: str, scope: str, tier: int, side_effects: str) -> Decision:
@@ -203,8 +228,14 @@ class Governance:
             return Decision("ask", "step 5: always confirm", f"{capability} always asks", tier)
         if capability.startswith("app.") and not is_path:
             in_scope = scope.lower() in {a.lower() for a in self.policy.get("scopes", {}).get("apps", {}).get("allow", [])}
+        elif scope == "-":
+            # acts on nothing of Ian's (permissions-model.md §5 "none"): only look-only tools, e.g. listing drives
+            in_scope = is_internal or side_effects == "none"
         else:
-            in_scope = is_internal or path_matches(scope, self._paths("allow"), self.root)
+            # look-only tools (tier ≤ 1, no side effects) may also use the read-only folders (ADR-0017 §1)
+            look_only = side_effects == "none" and tier <= 1
+            in_scope = is_internal or path_matches(scope, self._paths("allow"), self.root) or \
+                (look_only and path_matches(scope, self._paths("read"), self.root))
         if tier <= default_max and in_scope:
             return Decision("allow", "step 4: default tier", f"tier {tier} ≤ default_max {default_max}, scope allowed",
                             default_max, "policy")

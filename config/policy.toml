@@ -8,6 +8,10 @@ default_max = 2
 [scopes.paths]                # ADR-0011 §2. "~" = Ian's home folder, "{jason}" = this project folder.
 # Tier ≤ 2 actions here run without asking. Anywhere else, Jason asks first.
 allow = ["{jason}/**", "~/Documents/**", "~/Desktop/**", "~/Downloads/**", "~/Pictures/**", "~/Videos/**", "~/Music/**"]
+# Look only (ADR-0017): here Truly may list, read, search, inspect and transcribe without asking, but any
+# change still asks. "?:/**" is every local drive (C:, E:, a plugged-in recorder...). Network drives are always
+# refused. To keep her out of a drive, replace this with the drives you want, e.g. ["E:/**", "K:/**"], or [].
+read  = ["?:/**"]
 # Never, not even to read.
 deny  = ["**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/AppData/**", "**/*.pem", "**/*.key", "**/id_rsa*",
          "**/id_ed25519*", "**/*.kdbx", "**/.env"]

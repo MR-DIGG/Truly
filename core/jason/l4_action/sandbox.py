@@ -12,6 +12,7 @@ from pathlib import Path
 from jason.l0_runtime import winjob
 from jason.l4_action import ToolCtx, ToolError
 from jason.l7_governance import expand_pattern
+from jason.l4_action.drives import network_drives
 
 BOOT = Path(__file__).with_name("sandbox_boot.py")
 BLOCK_MARK = "JASON-SANDBOX-BLOCKED: "
@@ -46,8 +47,9 @@ def run_sandboxed(code: str, ctx: ToolCtx, timeout_s=None) -> tuple[str, str]:
     paths = ctx.gov.policy.get("scopes", {}).get("paths", {})
     cfg_file.write_text(json.dumps({
         "scratch": str(scratch), "script": str(script),
-        "read_allow": [expand_pattern(p, ctx.root) for p in paths.get("allow", [])],
+        "read_allow": [expand_pattern(p, ctx.root) for p in paths.get("allow", []) + ctx.gov._paths("read")],
         "deny": [expand_pattern(p, ctx.root) for p in paths.get("deny", [])],
+        "network_drives": network_drives(),   # mapped drives reach the network: refused (ADR-0017 §2)
     }), encoding="utf-8")
 
     env = {"PYTHONIOENCODING": "utf-8", "TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch)}
