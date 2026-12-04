@@ -1,6 +1,6 @@
 # L7 policy (L7 §5). TOML instead of YAML so it loads with Python's standard library.
 # Changing [hosts], off_limits, or anything marked Ian-only is an Ian-only change (ADR-0009, permissions-model.md).
-version = 2
+version = 3
 
 [places]                      # ADR-0017. "~" = Ian's home folder, "{jason}" = Truly's app folder.
 # A place covers a folder and everything inside it. The most specific place decides.
@@ -9,8 +9,8 @@ version = 2
 #   off    = never, not even if she asks
 # Anywhere else she asks first. Removing anything (the Recycle Bin) always asks.
 # Ian's own changes (dashboard, or answering "always") are saved in data/places.json and win over these.
-look   = ["{jason}"]
-change = ["~/Documents", "~/Desktop", "~/Downloads", "~/Pictures", "~/Videos", "~/Music", "{jason}/workspace"]
+look   = ["{jason}"]              # her own folder; Ian adds anything else himself (Tools tab), 2026-12-04
+change = ["{jason}/workspace"]
 off    = []
 # Never, whatever place or answer covers them: secrets and app internals.
 off_limits = ["**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/AppData/**", "**/*.pem", "**/*.key", "**/id_rsa*",
