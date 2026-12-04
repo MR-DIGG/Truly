@@ -1,6 +1,6 @@
 # ADR-0017 — Places, file basics and the change journal: Truly's tools rebuilt
 
-- **Status:** Accepted
+- **Status:** Accepted; its default places are superseded by ADR-0021 (only her own folder)
 - **Date:** 2026-12-04
 - **Deciders:** Claude as project director; Ian asked for the rebuild and chose what stays
 - **Affects:** L4 (catalog, executors), L7 (decision procedure, grants → places), L3 (ACT prompt, router), channel API, dashboard Tools tab, events. Supersedes ADR-0011 §2, §3, §4 and §6, and the sandbox parts of ADR-0013 (§2). ADR-0013 §3 (protected folders) and §5 (odd paths) carry over unchanged in meaning.
