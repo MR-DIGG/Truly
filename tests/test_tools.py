@@ -199,12 +199,18 @@ class TestPlaces(unittest.TestCase):
         self.gov.places.set(str(self.root / "config"), "change")
         self.assertEqual(self.d(self.root / "config" / "policy.toml", "change"), "deny", "no place unlocks her own code")
 
-    def test_home_folders_and_off_limits(self):
+    def test_home_folders_ask_until_ian_adds_them_and_off_limits(self):
         home = Path.home()
-        self.assertEqual(self.d(home / "Documents"), "allow", "the folder itself, not just its contents")
+        # 2026-12-04: by default she only has her own folder; everything else asks until Ian adds it
+        self.assertEqual(self.d(home / "Documents"), "ask")
+        self.assertEqual(self.d(home / "Desktop" / "new.txt", "make"), "ask")
+        self.assertEqual({p["path"] for p in self.gov.places.listing()},
+                         {canon(self.root), canon(self.root / "workspace")})
+        self.gov.places.set(str(home / "Desktop"), "change")
         self.assertEqual(self.d(home / "Desktop" / "new.txt", "make"), "allow")
         self.assertEqual(self.d(home / "Desktop" / "new.txt", "change"), "allow", "changes are undoable")
         self.assertEqual(self.d(home / "Desktop" / "new.txt", "remove"), "ask", "the Recycle Bin always asks")
+        self.gov.places.set(str(home / "Documents"), "change")
         self.assertEqual(self.d(home / ".ssh" / "id_rsa"), "deny")
         self.assertEqual(self.d(home / "Documents" / "keys" / "server.pem"), "deny")
         self.assertEqual(self.d(home / "AppData" / "Roaming" / "x"), "deny")
@@ -212,6 +218,7 @@ class TestPlaces(unittest.TestCase):
 
     def test_most_specific_place_wins_and_off_means_never(self):
         docs = Path.home() / "Documents"
+        self.gov.places.set(str(docs), "change")
         self.gov.places.set(str(docs / "Private"), "off")
         self.gov.places.set(str(docs / "Archive"), "look")
         self.assertEqual(self.d(docs / "Private" / "diary.txt"), "deny")
@@ -221,10 +228,10 @@ class TestPlaces(unittest.TestCase):
         self.assertEqual(d.offer, {"kind": "place", "path": canon(docs / "Archive"), "level": "change"})
         self.assertEqual(self.d(docs / "a.txt", "change"), "allow")
         self.gov.places.set(str(docs / "Private"), "none")
-        self.assertEqual(self.d(docs / "Private" / "diary.txt"), "allow", "back to the default")
+        self.assertEqual(self.d(docs / "Private" / "diary.txt"), "allow", "back to the Documents place")
         levels = {p["path"]: (p["level"], p["by"]) for p in self.gov.places.listing()}
         self.assertEqual(levels[canon(docs / "Archive")], ("look", "ian"))
-        self.assertEqual(levels[canon(docs)], ("change", "default"))
+        self.assertEqual(levels[canon(docs)], ("change", "ian"))
 
     def test_kill_switch_stops_everything(self):
         (self.root / "data").mkdir(exist_ok=True)

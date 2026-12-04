@@ -31,7 +31,7 @@ Tell me which voices you like and which you don't. Taste is your call, and I'll 
 
 | Where | Without asking | Asks first | Never |
 |---|---|---|---|
-| Documents, Desktop, Downloads, Pictures, Videos, Music (and any folder you set to "Look and change") | look, read, search, make files and folders, edit (old version kept), copy, move, rename, tidy empty folders, open | the Recycle Bin | move, rename or bin the main folder itself |
+| Any folder you set to "Look and change" (none by default since ADR-0021) | look, read, search, make files and folders, edit (old version kept), copy, move, rename, tidy empty folders, open | the Recycle Bin | move, rename or bin the main folder itself |
 | Truly's own folder (and any folder you set to "Look") | look, read, search | changes (except her `workspace/`, which is hers) | changing her own code, settings or permissions |
 | A folder you set to "Off" | | | anything |
 | Anywhere else, and new drives | | everything; "Always" adds the folder | |

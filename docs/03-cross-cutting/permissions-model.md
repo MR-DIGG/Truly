@@ -14,7 +14,7 @@ How Truly gets access to things on Ian's PC, and how that access stays bounded. 
 
 | Where | Look | Make / change | Remove |
 |---|---|---|---|
-| A `change` place (default: Documents, Desktop, Downloads, Pictures, Videos, Music, Truly's workspace) | yes | yes (journaled, undoable) | asks |
+| A `change` place (default: only Truly's workspace; Ian adds others, ADR-0021) | yes | yes (journaled, undoable) | asks |
 | A `look` place (default: Truly's own folder) | yes | asks | asks |
 | An `off` place | never | never | never |
 | Anywhere else | asks | asks | asks |

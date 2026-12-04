@@ -62,15 +62,14 @@ nav a {
 nav a i { font-style: normal; width: 18px; text-align: center; color: var(--accent); opacity: 0.85; }
 nav a:hover { background: var(--panel); color: var(--fg); }
 nav a[aria-current] { background: var(--panel); color: var(--you-fg); font-weight: 600; }
-.earlier { margin-top: 22px; min-height: 0; }
-.earlier h2 { margin: 0 0 6px; padding: 0 12px; font: 600 11px var(--sans); letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-2); }
-.earlier ul { list-style: none; margin: 0; padding: 0; }
-.earlier li a {
-  display: block; padding: 7px 12px; border-radius: 8px; color: var(--fg); font-size: 13.5px; text-decoration: none;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85;
-}
-.earlier li a:hover, .earlier li a[aria-current] { background: var(--panel); opacity: 1; }
-.earlier li.muted { padding: 4px 12px; font-size: 13px; }
+.earlier-list { list-style: none; margin: 0; padding: 0; }
+.earlier-list li a { display: grid; gap: 2px; padding: 10px 12px; margin: 0 -12px; border-radius: 10px; text-decoration: none; }
+.earlier-list li a:hover { background: var(--panel); }
+.e-said { font-weight: 600; color: var(--you-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.e-answer { color: var(--fg); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.e-when { color: var(--fg-2); font-size: 12px; }
+.page-head.sub-head { padding-top: 40px; }
+.page-head.sub-head h2 { margin: 0; font: 600 22px var(--display); }
 .side-foot { margin-top: auto; padding: 16px 12px 0; display: flex; flex-direction: column; gap: 12px; }
 .sys { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--fg-2); }
 .sys-k { color: var(--fg-2); }
