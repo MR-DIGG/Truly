@@ -4,6 +4,9 @@ All notable changes to the Jason design. Newest first.
 
 ## 2026-12-04
 
+- **Truly gets her own window and the "Forest" look (ADR-0019).** Ian: "I hate the color scheme and I'd like it to be local, not a web app." He picked mockup F of ten.
+  - Truly.exe opens a desktop window (pywebview 6.2.1 on Windows' WebView2, bundled in the exe; offline engine flags, loopback only, profile in `data/window/`) instead of the browser, with no console box. Closing the window stops Truly. No engine → the browser, as before. New `--window` and `--run`; `--selfcheck` checks the engine.
+  - Dashboard: deep green and gold, soft edges; views in a left sidebar with an Earlier list and the status; the Talk view (was Now) shows the conversation. Light theme dropped. ADR-0016's look is superseded.
 - **Truly's tools and permissions rebuilt from scratch (ADR-0017).** Ian: "completely rework the truly system from the start, delete those permissions and tools. start with file basics."
   - **Places** replace tiers and grants: a folder or drive is look, change or off; anywhere else she asks; removing always asks. Answering "Always" now covers the folder. Ian manages places in the Tools tab (`data/places.json`). Her own folder stays look-only except `workspace/`, in code.
   - **File basics:** `fs.list_drives`, `fs.list`, `fs.info`, `fs.read`, `fs.search`, `fs.create_file`, `fs.new_folder`, `fs.copy`, `fs.edit_file`, `fs.move`, `fs.rename`, `fs.remove_empty_folder`, `fs.recycle`, `fs.recent_changes`, `fs.undo`. Nothing replaces or deletes.

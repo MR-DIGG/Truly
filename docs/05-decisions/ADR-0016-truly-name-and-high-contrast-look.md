@@ -1,6 +1,6 @@
 # ADR-0016 — The assistant is Truly (she/her); the dashboard goes high contrast
 
-- **Status:** Accepted
+- **Status:** Accepted; the high-contrast look is superseded by ADR-0019 (the name and pronouns stand)
 - **Date:** 2026-12-02
 - **Deciders:** Ian (name, pronouns, "more high contrast"), Claude (design)
 - **Affects:** L3 prompts, voice-contract §1a (Core persona), voice defaults, L6 dashboard, user-facing messages, installer text, app icon
