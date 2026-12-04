@@ -23,7 +23,9 @@ export type EventType =
   | "connection.found"
   | "connection.notified"
   | "connection.rejected"
+  | "connection.started"
   | "connection.status"
+  | "connection.stopped"
   | "fs.change.undone"
   | "fs.drive.added"
   | "fs.drive.removed"
@@ -151,7 +153,9 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "connection.found": "L4",
   "connection.notified": "L4",
   "connection.rejected": "L4",
+  "connection.started": "L4",
   "connection.status": "L4",
+  "connection.stopped": "L4",
   "fs.change.undone": "L4",
   "fs.drive.added": "L4",
   "fs.drive.removed": "L4",
@@ -428,11 +432,26 @@ export interface ConnectionRejectedPayload {
   summary?: string;
 }
 
+/** connection.started (L4) */
+export interface ConnectionStartedPayload {
+  connection_id: string;
+  pid?: number;
+  summary?: string;
+}
+
 /** connection.status (L4) */
 export interface ConnectionStatusPayload {
   connection_id: string;
-  status: "up" | "down";
+  status: "up" | "down" | "asleep";
   note?: unknown;
+  summary?: string;
+}
+
+/** connection.stopped (L4) */
+export interface ConnectionStoppedPayload {
+  connection_id: string;
+  reason: string;
+  closed: boolean;
   summary?: string;
 }
 

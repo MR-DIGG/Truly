@@ -1,6 +1,6 @@
-"""Plays Truly's side of a connection, so app makers can test without Truly (contract version 1).
+"""Plays Truly's side of a connection, so app makers can test without Truly (contract 1.1).
 
-    python try_connection.py path/to/truly-connection.toml                 check the file and the health check
+    python try_connection.py path/to/truly-connection.toml                 check the file, start the app if needed
     python try_connection.py path/to/truly-connection.toml ACTION [JSON]   also call one action, e.g.
     python try_connection.py truly-connection.toml capture_idea "{\"text\": \"a lamp\"}"
 
@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 from urllib.parse import urlparse
@@ -39,6 +40,8 @@ def check(path: Path) -> dict:
         u = urlparse(str(reach.get("url", "")))
         if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost", "::1") or not u.port:
             problems.append("[reach] url must be http://127.0.0.1:PORT")
+        if reach.get("start") and Path(str(reach["start"])).suffix.lower() not in (".exe", ".cmd", ".bat"):
+            problems.append("[reach] start must be .exe, .cmd or .bat")
     elif reach.get("kind") == "command":
         prog = Path(str(reach.get("program", "")))
         if prog.suffix.lower() not in (".exe", ".cmd", ".bat"):
@@ -82,15 +85,37 @@ def http_call(d, method, path, body=None):
     return r.status, r.read().decode("utf-8", "replace")
 
 
+def healthy(d) -> bool:
+    try:
+        status, text = http_call(d, "GET", "/truly/v1/health")
+        return status == 200 and json.loads(text or "{}").get("ok", True)
+    except (OSError, ValueError):
+        return False
+
+
 def main():
-    path = Path(sys.argv[1])
+    path = Path(sys.argv[1]).resolve()
     d = check(path)
+    started = None
     if d["reach"]["kind"] == "http":
-        try:
-            status, text = http_call(d, "GET", "/truly/v1/health")
-            print(f"Health: HTTP {status} {text}")
-        except OSError as exc:
-            print(f"Health: your app isn't answering ({exc}). Is it running?")
+        if healthy(d):
+            print("Health: your app is running and answering.")
+        elif d["reach"].get("start"):
+            prog = Path(d["reach"]["start"])
+            prog = prog if prog.is_absolute() else path.parent / prog
+            args = d["reach"].get("start_args", ["--truly-background"])
+            print(f"Starting {prog.name} {' '.join(args)} the way Truly would (in the background)...")
+            started = subprocess.Popen([str(prog), *args], cwd=str(prog.parent))
+            wait = float(d["reach"].get("start_wait_s", 20))
+            t0 = time.time()
+            while time.time() - t0 < wait and not healthy(d):
+                time.sleep(0.25)
+            if not healthy(d):
+                print(f"PROBLEM: it didn't answer /truly/v1/health within {wait:.0f} s")
+                sys.exit(1)
+            print(f"Health: ready after {time.time() - t0:.1f} s.")
+        else:
+            print("Health: your app isn't answering. Is it running? (Add [reach] start so Truly can start it.)")
             sys.exit(1)
     if len(sys.argv) > 2:
         action = sys.argv[2]
@@ -116,6 +141,15 @@ def main():
             print("Truly would read:\n" + str(reply.get("output", "(no output)")))
         else:
             print("The action failed; Truly would say:", reply.get("error", "(no error message)"))
+    if started is not None:
+        print("Asking the app to close, the way Truly does when she's done...")
+        http_call(d, "POST", "/truly/v1/quit", {"truly_connection": 1, "reason": "idle"})
+        try:
+            started.wait(timeout=10)
+            print("It closed. All good.")
+        except subprocess.TimeoutExpired:
+            print("PROBLEM: it didn't exit within 10 s of /truly/v1/quit")
+            started.kill()
 
 
 if __name__ == "__main__":

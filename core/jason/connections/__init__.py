@@ -15,6 +15,11 @@ Rules (non-negotiables 1, 6, 9):
   - Every action goes through the L4 pipeline: validated, permission-checked (L7), audited, evented.
     look/make actions run when the app is on; change actions ask until Ian says "always"; remove always asks.
   - Apps prove who they are with the secret in their file (header X-Truly-Secret) when they send notices.
+
+Background use (contract 1.1): an http app may give [reach] start = its program. Then Truly starts it only
+when she needs it, with --truly-background (no window, just its tray icon), waits for its health check, uses
+it, and asks it to close (POST /truly/v1/quit) once it has been idle for close_after_idle_s. She only ever
+closes an app she started herself, and never kills one: if it won't close, she says so.
 """
 from __future__ import annotations
 
@@ -44,6 +49,8 @@ EFFECTS = ("look", "make", "change", "remove")
 ARG_TYPES = {"text": "str", "number": "num", "yes_no": "bool"}
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 PROGRAM_KINDS = {".exe", ".cmd", ".bat"}
+BACKGROUND_FLAG = "--truly-background"
+START_WAIT_MAX_S = 60
 MAX_OUTPUT = 20000
 MAX_NOTICE = 500
 NOTICES_PER_MINUTE = 30
@@ -73,15 +80,18 @@ class Connection:
     folder: Path
     hash: str
     state: str = "off"        # off | on | new | changed
-    status: str = "unknown"   # up | down | unknown (http only)
+    status: str = "unknown"   # up | down | asleep | unknown (http only)
     status_note: str = ""
     always: set = field(default_factory=set)   # change actions Ian said "always" to
     ask: set = field(default_factory=set)      # actions Ian wants asked every time
+    proc: object = None       # the process, when Truly started the app herself
+    last_used: float = 0.0
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "description": self.description, "maker": self.maker,
                 "version": self.version, "uses_internet": self.uses_internet, "reach": self.reach.get("kind"),
                 "state": self.state, "status": self.status, "status_note": self.status_note,
+                "background": bool(self.reach.get("start")), "started_by_truly": self.proc is not None,
                 "folder": str(self.folder).replace("\\", "/"),
                 "actions": [{"name": a.name, "description": a.description, "effect": a.effect,
                              "rule": "ask" if a.name in self.ask or a.effect == "remove" else
@@ -121,15 +131,32 @@ def parse_manifest(path: Path, max_actions: int = 30) -> Connection:
     secret = _s(d, "secret", max_len=200)
     if len(secret) < 24:
         raise ManifestError("'secret' must be at least 24 characters (make a random one for each install)")
-    reach = d.get("reach")
-    if not isinstance(reach, dict):
+    reach_raw = d.get("reach")
+    if not isinstance(reach_raw, dict):
         raise ManifestError("the [reach] section is missing")
+    reach = reach_raw
     kind = reach.get("kind")
     if kind == "http":
         u = urlparse(_s(reach, "url"))
         if u.scheme != "http" or (u.hostname or "") not in LOOPBACK or not u.port:
             raise ManifestError("[reach] url must look like http://127.0.0.1:PORT (this PC only; Truly is offline)")
         reach = {"kind": "http", "url": f"http://{u.hostname}:{u.port}", "host": u.hostname, "port": u.port}
+        if reach_raw.get("start"):
+            start = Path(_s(reach_raw, "start"))
+            if not start.is_absolute():
+                start = Path(path).parent / start
+            if start.suffix.lower() not in PROGRAM_KINDS:
+                raise ManifestError("[reach] start must be an .exe, .cmd or .bat file")
+            args = reach_raw.get("start_args", [BACKGROUND_FLAG])
+            if not isinstance(args, list) or not all(isinstance(a, str) and len(a) < 200 for a in args) or len(args) > 10:
+                raise ManifestError("[reach] start_args must be a short list of text, like [\"--truly-background\"]")
+            try:
+                wait = float(reach_raw.get("start_wait_s", 20))
+                idle = float(reach_raw.get("close_after_idle_s", 120))
+            except (TypeError, ValueError):
+                raise ManifestError("[reach] start_wait_s and close_after_idle_s must be numbers") from None
+            reach.update({"start": str(start), "start_args": args, "start_wait_s": max(1.0, min(wait, START_WAIT_MAX_S)),
+                          "close_after_idle_s": max(0.0, idle)})
     elif kind == "command":
         prog = Path(_s(reach, "program"))
         if not prog.is_absolute():
@@ -271,6 +298,8 @@ class Connections:
             st.update({"enabled": bool(on), "hash": c.hash, "at": utc_now_iso()})
             c.state = "on" if on else "off"
             self._save()
+        if not on and c.proc is not None:
+            self._close(c, "turned off")
         self.publish("connection.changed", {"connection_id": cid, "state": c.state, "actor": actor,
                                             "summary": f"{c.name} turned {c.state}"[:140]})
         if on and c.reach["kind"] == "http":
@@ -348,7 +377,12 @@ class Connections:
         timeout = min(a.timeout_s, self.max_timeout_s)
         body = {"truly_connection": FORMAT, "request_id": request_id, "action": action, "args": args}
         if c.reach["kind"] == "http":
-            reply = self._http(c, "POST", f"/truly/v1/actions/{action}", body, timeout)
+            self._ensure_running(c)
+            c.last_used = time.monotonic()
+            try:
+                reply = self._http(c, "POST", f"/truly/v1/actions/{action}", body, timeout)
+            finally:
+                c.last_used = time.monotonic()
         else:
             reply = self._command(c, body, timeout)
         if not isinstance(reply, dict):
@@ -408,6 +442,13 @@ class Connections:
             c = self.items.get(cid)
         if c is None or c.state != "on" or c.reach["kind"] != "http":
             return "unknown"
+        if c.reach.get("start") and not self._alive(c):
+            status, note = "asleep", "starts when Truly needs it"
+            if status != c.status:
+                c.status, c.status_note = status, note
+                self.publish("connection.status", {"connection_id": cid, "status": status, "note": note,
+                                                   "summary": f"{c.name} is closed; Truly starts it when needed"[:140]})
+            return status
         try:
             r = self._http(c, "GET", "/truly/v1/health", None, 3.0)
             status, note = ("up", "") if isinstance(r, dict) and r.get("ok", True) else ("down", "not ready")
@@ -419,6 +460,90 @@ class Connections:
                                                "summary": f"{c.name} is {'up' if status == 'up' else 'not answering'}"[:140]},
                          level="info" if status == "up" else "warn")
         return status
+
+    # ---------------------------------------------------------------- background apps (contract 1.1)
+    def _ping(self, c: Connection) -> bool:
+        try:
+            r = self._http(c, "GET", "/truly/v1/health", None, 2.0)
+            return isinstance(r, dict) and bool(r.get("ok", True))
+        except ToolError:
+            return False
+
+    def _alive(self, c: Connection) -> bool:
+        """Is the app answering? (Truly-started or not.) Cheap enough for the idle loop: loopback only."""
+        if c.proc is not None and c.proc.poll() is not None:
+            c.proc = None
+        return self._ping(c)
+
+    def _ensure_running(self, c: Connection) -> None:
+        """Start a background app if it isn't answering, hidden, and wait for its health check."""
+        start = c.reach.get("start")
+        if not start or self._ping(c):
+            return
+        with self._lock:
+            if c.proc is None or c.proc.poll() is not None:
+                if not Path(start).is_file():
+                    raise ToolError(f"{c.name} isn't installed where its connection file says: {start}")
+                kw: dict = {"cwd": str(Path(start).parent), "stdin": subprocess.DEVNULL,
+                            "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+                if os.name == "nt":
+                    si = subprocess.STARTUPINFO()
+                    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                    si.wShowWindow = 7   # SW_SHOWMINNOACTIVE: an app that ignores the flag shows only in the taskbar, never on top
+                    kw["startupinfo"] = si
+                try:
+                    c.proc = subprocess.Popen([start, *c.reach["start_args"]], **kw)  # noqa: S603 — Ian approved this app
+                except OSError as exc:
+                    raise ToolError(f"couldn't start {c.name}: {exc}") from None
+                self.publish("connection.started", {"connection_id": c.id, "pid": c.proc.pid,
+                                                    "summary": f"Started {c.name} in the background"[:140]})
+        deadline = time.monotonic() + c.reach["start_wait_s"]
+        while time.monotonic() < deadline:
+            if self._ping(c):
+                c.status, c.status_note = "up", ""
+                return
+            if c.proc is not None and c.proc.poll() is not None:
+                code = c.proc.returncode
+                c.proc = None
+                raise ToolError(f"{c.name} closed straight away (exit code {code})")
+            time.sleep(0.25)
+        raise ToolError(f"{c.name} didn't get ready within {c.reach['start_wait_s']:.0f} s")
+
+    def close_idle(self, now: float | None = None) -> list[str]:
+        """Ask apps Truly started to close once they've been idle long enough. Never kills one."""
+        now = time.monotonic() if now is None else now
+        closed = []
+        for c in list(self.items.values()):
+            idle = c.reach.get("close_after_idle_s", 0)
+            if c.proc is None or not idle or now - c.last_used < idle:
+                continue
+            if self._close(c, "idle"):
+                closed.append(c.id)
+        return closed
+
+    def _close(self, c: Connection, reason: str) -> bool:
+        proc = c.proc
+        if proc is None:
+            return False
+        if proc.poll() is None:
+            try:
+                self._http(c, "POST", "/truly/v1/quit", {"truly_connection": FORMAT, "reason": reason}, 5.0)
+            except ToolError:
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                c.last_used = time.monotonic()    # try again after another idle stretch
+                self.publish("connection.stopped", {"connection_id": c.id, "reason": "wouldn't close",
+                                                    "closed": False,
+                                                    "summary": f"{c.name} didn't close when asked; left running"[:140]},
+                             level="warn")
+                return False
+        c.proc = None
+        c.status, c.status_note = "asleep", "starts when Truly needs it"
+        self.publish("connection.stopped", {"connection_id": c.id, "reason": reason, "closed": True,
+                                            "summary": f"Closed {c.name} ({reason})"[:140]})
+        return True
 
     def start(self) -> None:
         def loop() -> None:
@@ -433,8 +558,20 @@ class Connections:
                     return
         threading.Thread(target=loop, name="Connections", daemon=True).start()
 
+        def idle_loop() -> None:
+            while not self._stop.wait(5):
+                try:
+                    self.close_idle()
+                except Exception:  # noqa: BLE001
+                    pass
+        threading.Thread(target=idle_loop, name="ConnectionsIdle", daemon=True).start()
+
     def stop(self) -> None:
+        """Truly is closing: close the apps she started (politely), leave the others alone."""
         self._stop.set()
+        for c in list(self.items.values()):
+            if c.proc is not None:
+                self._close(c, "Truly closed")
 
     # ---------------------------------------------------------------- notices from apps
     def notice(self, cid: str, secret: str, body: dict) -> tuple[int, dict]:

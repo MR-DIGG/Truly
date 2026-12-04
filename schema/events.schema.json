@@ -49,7 +49,9 @@
           "connection.found",
           "connection.notified",
           "connection.rejected",
+          "connection.started",
           "connection.status",
+          "connection.stopped",
           "fs.change.undone",
           "fs.drive.added",
           "fs.drive.removed",
@@ -721,6 +723,27 @@
       ],
       "additionalProperties": true
     },
+    "connection.started": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0020-background-app-use.md",
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "connection_id"
+      ],
+      "additionalProperties": true
+    },
     "connection.status": {
       "x-layer": "L4",
       "x-source": "docs/05-decisions/ADR-0018-app-connections.md",
@@ -732,7 +755,8 @@
         "status": {
           "enum": [
             "up",
-            "down"
+            "down",
+            "asleep"
           ]
         },
         "note": {},
@@ -744,6 +768,32 @@
       "required": [
         "connection_id",
         "status"
+      ],
+      "additionalProperties": true
+    },
+    "connection.stopped": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0020-background-app-use.md",
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "closed",
+        "connection_id",
+        "reason"
       ],
       "additionalProperties": true
     },

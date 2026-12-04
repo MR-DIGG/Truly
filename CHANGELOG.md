@@ -3,6 +3,7 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-04
+- **Background app use (ADR-0020, connection contract 1.1).** Ian: "use features of apps without fully opening the app… and even close it when done." `[reach] start` lets Truly start an app hidden (`--truly-background`, tray icon only) when she needs it, and ask it to quit (`POST /truly/v1/quit`) after `close_after_idle_s`. She only closes apps she started and never kills one. New events `connection.started`, `connection.stopped`; status `asleep`. Guide updated to 1.1 with a command worksheet for app makers.
 
 - **Truly gets her own window and the "Forest" look (ADR-0019).** Ian: "I hate the color scheme and I'd like it to be local, not a web app." He picked mockup F of ten.
   - Truly.exe opens a desktop window (pywebview 6.2.1 on Windows' WebView2, bundled in the exe; offline engine flags, loopback only, profile in `data/window/`) instead of the browser, with no console box. Closing the window stops Truly. No engine → the browser, as before. New `--window` and `--run`; `--selfcheck` checks the engine.
