@@ -145,8 +145,12 @@ def relaunch_windowless() -> int:
     logs = ROOT / "data" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     out = open(logs / "truly.log", "ab")
+    # This process exits right away, and a one-file exe deletes its unpacked files when it exits. Without
+    # PYINSTALLER_RESET_ENVIRONMENT the child would reuse (and lose) them: "No module named '_sqlite3'" (1.0.15).
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    env.pop("TRULY_RELAUNCH", None)
     subprocess.Popen(self_cmd("--run"), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                     creationflags=NO_WINDOW | 0x00000200)   # + CREATE_NEW_PROCESS_GROUP
+                     env=env, creationflags=(NO_WINDOW | 0x00000200) if os.name == "nt" else 0)  # + NEW_PROCESS_GROUP
     return 0
 
 
@@ -204,7 +208,8 @@ def window_cmd(argv: list[str]) -> int:
 
 
 def start(windowless: bool = False) -> int:
-    if not windowless and owns_console() and os.environ.get("TRULY_NO_BROWSER") != "1":
+    forced = os.environ.get("TRULY_RELAUNCH") == "1"      # the build's start-up test takes this path too
+    if not windowless and (forced or (owns_console() and os.environ.get("TRULY_NO_BROWSER") != "1")):
         return relaunch_windowless()
     set_title("Truly")
     say(f"Truly {version()}  -  folder: {ROOT}")

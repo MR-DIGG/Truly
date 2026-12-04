@@ -99,8 +99,36 @@ def main() -> int:
         obs = app / "data" / "logs" / "observe.log"
         if obs.exists():
             print("---- observe.log ----\n" + obs.read_text(encoding="utf-8", errors="replace")[-3000:], flush=True)
-    print("PASSED: Truly.exe starts, serves the dashboard and chat, and stops cleanly.")
+    relaunched(app, env)
+    print("PASSED: Truly.exe starts, serves the dashboard and chat, and stops cleanly; also after a double-click relaunch.")
     return 0
+
+
+def relaunched(app: Path, env: dict) -> None:
+    """A double-click relaunches Truly.exe without a console and exits (ADR-0019). The relaunched copy must keep
+    working after the first copy is gone: 1.0.15 lost its unpacked files and failed on "No module named '_sqlite3'"."""
+    print("== start as after a double-click (relaunch)", flush=True)
+    r = subprocess.run([str(app / "Truly.exe")], cwd=str(Path.home()), env=dict(env, TRULY_RELAUNCH="1"),
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, f"launcher exit code {r.returncode}: {r.stdout} {r.stderr}"
+    time.sleep(5)                       # the first copy is gone and its unpacked files with it
+    try:
+        wait_for(lambda: get(7341, "/api/status")[0] == 200, 120, "dashboard answers after relaunch")
+        wait_for(lambda: get(7342, "/v1/status")[0] == 200, 60, "chat channel answers after relaunch")
+
+        def booted_again():
+            n = 0
+            for f in (app / "data" / "eventlog").glob("*.ndjson"):
+                n += f.read_text(encoding="utf-8", errors="replace").count('"runtime.boot.completed"')
+            return n >= 2
+        wait_for(booted_again, 60, "second runtime.boot.completed (memory and all) after relaunch")
+        print("== stop", flush=True)
+        subprocess.run([str(app / "Truly.exe"), "--stop"], cwd=app, env=env, timeout=60, check=True)
+        wait_for(lambda: get(7341, "/api/status")[0] == 0, 40, "dashboard closes after stop")
+    finally:
+        log = app / "data" / "logs" / "truly.log"
+        if log.exists():
+            print("---- truly.log ----\n" + log.read_text(encoding="utf-8", errors="replace")[-3000:], flush=True)
 
 
 if __name__ == "__main__":

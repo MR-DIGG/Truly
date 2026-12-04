@@ -3,6 +3,7 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-04
+- **Fix: Truly 1.0.15 failed to start on a double-click** ("No module named '_sqlite3'"). The windowless relaunch reused the first copy's unpacked files, which vanish when it exits; it now starts as an independent copy (`PYINSTALLER_RESET_ENVIRONMENT`). The build's start-up test now covers the relaunch path.
 - **Background app use (ADR-0020, connection contract 1.1).** Ian: "use features of apps without fully opening the app… and even close it when done." `[reach] start` lets Truly start an app hidden (`--truly-background`, tray icon only) when she needs it, and ask it to quit (`POST /truly/v1/quit`) after `close_after_idle_s`. She only closes apps she started and never kills one. New events `connection.started`, `connection.stopped`; status `asleep`. Guide updated to 1.1 with a command worksheet for app makers.
 
 - **Truly gets her own window and the "Forest" look (ADR-0019).** Ian: "I hate the color scheme and I'd like it to be local, not a web app." He picked mockup F of ten.
