@@ -1,5 +1,5 @@
 # PyInstaller recipe for Truly.exe (one file, console window, Truly icon).
-#     pip install pyinstaller==6.16.0
+#     pip install pyinstaller==6.16.0 pywebview==6.2.1
 #     pyinstaller packaging/truly.spec --distpath dist --workpath build
 # Bundles: the core and dashboard code, the brain prompts, the built dashboard (HTML/JS/CSS), the
 # GPU-voice worker script (it runs as a separate process, so it ships as a .py file), the core
@@ -29,6 +29,10 @@ for name in sorted(sys.stdlib_module_names):
     if hasattr(mod, "__path__"):
         hidden += collect_submodules(name, filter=lambda n: not set(n.split(".")) & {"test", "tests", "idle_test"})
 hidden += collect_submodules("jason") + collect_submodules("jason_observe")
+hidden += ["truly_window"]
+# Truly's window (ADR-0019): pywebview on Windows' WebView2. pyinstaller-hooks-contrib's hooks bring its DLLs.
+if sys.platform == "win32":
+    hidden += collect_submodules("webview") + ["clr", "clr_loader", "pythonnet"]
 
 J = ROOT / "core" / "jason"
 datas = [

@@ -285,6 +285,7 @@ function patch(main, id, sig, build) {
 // ------------------------------------------------------------------ chrome
 let headerSig = "";
 function renderHeader() {
+    renderEarlier();
     const hw = status?.hardware ?? {};
     const right = $("#sys");
     const gpu = hw.gpu_name ? `${hw.gpu_name.replace("NVIDIA GeForce ", "")}${hw.vram_gb ? `, ${Math.round(hw.vram_gb)} GB` : ""}` : "no GPU detected";
@@ -310,6 +311,20 @@ function renderHeader() {
     const stop = $("#stop");
     stop.hidden = !status || status.core_down;
 }
+// The sidebar's "Earlier" list: the last few things Ian said, newest first; each opens its trace.
+let earlierSig = "";
+function renderEarlier() {
+    const rows = [...order].reverse().slice(0, 8).map((rid) => ({ rid, said: buildPipeline(rid, byRequest.get(rid) ?? []).percept }));
+    const sig = rows.map((r) => `${r.rid}:${r.said}`).join("|") + `|${location.hash}`;
+    if (sig === earlierSig)
+        return;
+    earlierSig = sig;
+    const ul = $("#earlier");
+    ul.replaceChildren(...rows.map((r) => h("li", {}, h("a", { href: `#/trace/${r.rid}`, title: r.said || "",
+        "aria-current": location.hash === `#/trace/${r.rid}` ? "true" : undefined }, r.said || "…"))));
+    if (!rows.length)
+        ul.append(h("li", { class: "muted" }, "Nothing yet."));
+}
 // ------------------------------------------------------------------ Now / trace hero
 function currentRequest() {
     if (!following && pinned)
@@ -319,7 +334,7 @@ function currentRequest() {
         return active[active.length - 1];
     return order.length ? order[order.length - 1] : null;
 }
-function heroFor(pipe, live) {
+function heroFor(pipe, live, quote = true) {
     const outcomeWord = { active: "thinking", committed: "answered", cancelled: "cancelled", waiting: "waiting for you" };
     const meta = h("p", { class: "hero-meta" }, h("span", { class: `state-word ${pipe.outcome}` }, outcomeWord[pipe.outcome]), pipe.path ? h("span", {}, `${pipe.path} path`) : null, pipe.requestClass ? h("span", {}, classLabel(pipe.requestClass)) : null, pipe.ttftMs !== null ? h("span", {}, `first words in ${fmtMs(pipe.ttftMs)}`) : null, pipe.totalMs !== null ? h("span", {}, `done in ${fmtMs(pipe.totalMs)}`) : null);
     const controls = h("div", { class: "hero-controls" });
@@ -329,11 +344,13 @@ function heroFor(pipe, live) {
     else {
         controls.append(h("button", { class: "quiet", onclick: () => startReplay(pipe.requestId, 1) }, "Replay"), h("button", { class: "quiet", onclick: () => startReplay(pipe.requestId, 4) }, "Replay 4× speed"));
     }
-    return h("section", { class: "hero" }, h("blockquote", { class: "said" }, pipe.percept || "…"), meta, controls);
+    return h("section", { class: `hero ${quote ? "" : "compact"}` }, quote ? h("blockquote", { class: "said" }, pipe.percept || "…") : null, meta, controls);
 }
 const openArtifacts = new Map(); // "eventId:hash" -> loaded text (null while loading)
 function detailSig(pipe) {
     const r = replies.get(pipe.requestId);
+    if (!selected && inTalk)
+        return "hint";
     if (!selected && r)
         return `reply|${r.text.length}|${r.done}|${r.stage}|${r.detail}|${r.error}`;
     if (!selected)
@@ -346,6 +363,11 @@ function detailSig(pipe) {
 function detailFor(pipe) {
     const box = h("section", { class: "detail", "aria-live": "polite" });
     const live = replies.get(pipe.requestId);
+    if (!selected && inTalk) {
+        box.classList.add("quiet-detail");
+        box.append(h("p", { class: "hint" }, "Select any step above to see exactly what happened in it."));
+        return box;
+    }
     if (!selected && live) {
         const body = h("p", { class: `reply ${live.done ? "" : "streaming"} ${live.error ? "err" : ""}` });
         if (live.text)
@@ -538,8 +560,57 @@ function updateComposer() {
         sayNote.textContent = note;
     sayNote.hidden = !note;
 }
+let inTalk = false; // true while the Talk view renders (its conversation shows the replies)
+function convoSig() {
+    return order.slice(-8).map((rid) => {
+        const r = replies.get(rid);
+        return `${rid}:${(byRequest.get(rid) ?? []).length}:${r ? `${r.text.length}${r.done}${r.stage}${r.error}` : ""}`;
+    }).join(",") + `|${currentRequest()}|${status?.core_down}`;
+}
+// The conversation: the last few exchanges as bubbles. Click one to see its steps below.
+function conversation() {
+    const box = h("section", { class: "convo", "aria-label": "Conversation", "aria-live": "polite" });
+    const cur = currentRequest();
+    for (const rid of order.slice(-8)) {
+        const p = buildPipeline(rid, byRequest.get(rid) ?? []);
+        const live = replies.get(rid);
+        const answer = live?.text || p.nodes.find((n) => n.stage === "commit")?.summary || "";
+        const waiting = live && !live.text ? `${STAGE_WORDS[live.stage] ?? live.stage}${live.detail ? `: ${live.detail}` : ""}…`
+            : p.outcome === "committed" ? "(answered without words)" : p.outcome === "cancelled" ? "(cancelled)" : "Thinking…";
+        const pick = () => {
+            following = rid === order[order.length - 1];
+            pinned = following ? null : rid;
+            selected = null;
+            render();
+        };
+        box.append(h("div", { class: `turn ${rid === cur ? "current" : ""}`, tabindex: 0, onclick: pick,
+            onkeydown: (e) => { if (e.key === "Enter")
+                pick(); } }, h("div", { class: "msg you" }, h("p", { class: "who" }, "You"), h("p", { class: "bubble" }, p.percept || "…")), h("div", { class: "msg truly" }, h("p", { class: "who" }, "Truly"), h("p", { class: `bubble ${live && !live.done ? "streaming" : ""} ${live?.error ? "err" : ""} ${answer ? "" : "pending"}` }, answer || waiting))));
+    }
+    if (!order.length) {
+        box.append(h("section", { class: "empty" }, h("h2", {}, status?.core_down ? "Truly is stopped." : "Say hello."), h("p", {}, status?.core_down ? "Start her by opening Truly.exe in the Truly folder."
+            : "Type below, or hold Space to talk. Your conversation shows here.")));
+    }
+    return box;
+}
 function viewNow(main) {
-    ensureView(main, "now", ["say", "asking", "hero", "thread", "detail", "lower"]);
+    inTalk = true;
+    try {
+        viewTalk(main);
+    }
+    finally {
+        inTalk = false;
+    }
+}
+function viewTalk(main) {
+    ensureView(main, "now", ["convo", "asking", "say", "thread", "hero", "detail", "lower"]);
+    const before = sigs.get("convo");
+    patch(main, "convo", convoSig(), conversation);
+    if (sigs.get("convo") !== before) {
+        const c = slotEl(main, "convo").querySelector(".convo");
+        if (c)
+            c.scrollTop = c.scrollHeight;
+    }
     const sayslot = slotEl(main, "say");
     if (!composerEl)
         buildComposer();
@@ -549,7 +620,7 @@ function viewNow(main) {
     const rid = currentRequest();
     patch(main, "asking", askingSig(), askingCard);
     if (!rid) {
-        patch(main, "hero", `empty|${status?.core_down}`, () => h("section", { class: "empty" }, h("h2", {}, status?.core_down ? "Truly is stopped." : "Waiting for Truly."), h("p", {}, "Start her by opening Truly.exe in the Truly folder. Her first request will appear here as it happens.")));
+        patch(main, "hero", "empty", () => null);
         patchThread(main, null, true);
         patch(main, "detail", "none", () => null);
     }
@@ -568,7 +639,7 @@ function viewNow(main) {
                 selected = tool ? { kind: "tool", tool, node } : null;
             }
         }
-        patch(main, "hero", heroSig(pipe, true), () => heroFor(pipe, true));
+        patch(main, "hero", heroSig(pipe, true), () => heroFor(pipe, true, false));
         patchThread(main, pipe, true);
         patch(main, "detail", detailSig(pipe), () => detailFor(pipe));
     }
@@ -576,11 +647,7 @@ function viewNow(main) {
 }
 function lowerSig() {
     const layers = Object.entries(status?.layers ?? {}).map(([k, L]) => `${k}${L.health}${ago(L.last_event_at)}`).join(",");
-    const recent = [...order].reverse().slice(0, 7).map((rid) => {
-        const evs = byRequest.get(rid) ?? [];
-        return `${rid}${evs.length}`;
-    }).join(",");
-    return `${layers}|${JSON.stringify(metrics)}|${recent}`;
+    return `${layers}|${JSON.stringify(metrics)}`;
 }
 function lowerPanels() {
     const layers = h("section", { class: "panel layers" }, h("h2", {}, "Layers"));
@@ -604,17 +671,7 @@ function lowerPanels() {
     if (metrics?.escalation_rate !== null && metrics?.escalation_rate !== undefined) {
         speed.append(h("p", { class: "panel-note" }, `${Math.round(metrics.escalation_rate * 100)}% of fast answers escalated. Healthy range is 3–10%.`));
     }
-    const recent = h("section", { class: "panel recent" }, h("h2", {}, "Recent"));
-    const rl = h("ul", {});
-    const rows = [...order].reverse().slice(0, 7);
-    for (const rid of rows) {
-        const p = buildPipeline(rid, byRequest.get(rid) ?? []);
-        rl.append(h("li", {}, h("a", { href: `#/trace/${rid}` }, h("span", { class: "r-said" }, p.percept || "…"), h("span", { class: "r-meta" }, p.outcome === "committed" ? fmtMs(p.totalMs) : "thinking"))));
-    }
-    if (!rows.length)
-        rl.append(h("li", { class: "panel-note" }, "Nothing yet."));
-    recent.append(rl, h("a", { href: "#/traces", class: "more" }, "All traces"));
-    return h("div", { class: "lower" }, layers, speed, recent);
+    return h("div", { class: "lower" }, layers, speed);
 }
 // ------------------------------------------------------------------ Traces
 async function loadTraces() {

@@ -1,8 +1,10 @@
 """Truly.exe — the one-file launcher for Truly (formerly Jason) (built by packaging/truly.spec).
 
 Double-click Truly.exe and it does what start-jason.cmd used to do:
-  - starts the dashboard backend (L6) as a second, windowless copy of itself, and opens the dashboard;
-  - runs the core (L0-L5, L7) in this window. Ctrl+C, the dashboard's Stop button, or closing the window stops it.
+  - starts the dashboard backend (L6) as a second, windowless copy of itself;
+  - opens Truly's own window (ADR-0019; the web browser only if this PC has no window engine);
+  - runs the core (L0-L5, L7) in the background. Closing Truly's window, or its Stop button, stops her.
+Started from a terminal, it keeps printing there and Ctrl+C stops it too.
 
 Everything it reads and writes lives in the folder Truly.exe sits in (ADR-0009): config/, persona/, models/,
 runtime/, data/, workspace/. The program code itself is inside the exe. On first run it writes the default
@@ -12,6 +14,7 @@ config and persona files if they're missing; it never overwrites one that exists
     Truly.exe --chat       talk to a running Jason from this terminal
     Truly.exe --stop       clean stop of a running Jason
     Truly.exe --kill       emergency stop (L7 kill switch; the dashboard stays open)
+    Truly.exe --window     open another Truly window on a running Truly
     Truly.exe --selfcheck  check the exe and this folder, then exit (used by the build's start-up test)
     Truly.exe --version
 """
@@ -120,30 +123,114 @@ def set_title(title: str) -> None:
             pass
 
 
-def start() -> int:
+NO_WINDOW = 0x08000000          # CREATE_NO_WINDOW
+DETACHED = 0x00000008           # DETACHED_PROCESS
+
+
+def owns_console() -> bool:
+    """True when Truly.exe was double-clicked (its console exists only for it), False when run from a terminal."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        buf = (ctypes.c_uint32 * 8)()
+        n = ctypes.windll.kernel32.GetConsoleProcessList(buf, 8)
+        return 0 < n <= (2 if FROZEN else 1)     # the one-file exe's bootloader shares the console with us
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def relaunch_windowless() -> int:
+    """Double-click: start the real Truly without a console box, and let this console close at once."""
+    logs = ROOT / "data" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    out = open(logs / "truly.log", "ab")
+    subprocess.Popen(self_cmd("--run"), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                     creationflags=NO_WINDOW | 0x00000200)   # + CREATE_NEW_PROCESS_GROUP
+    return 0
+
+
+class Window:
+    """Truly's window process (packaging/truly_window.py). Closing it stops Truly; no engine means the browser."""
+
+    def __init__(self, port: int, job=None, stop_on_close: bool = True):
+        self.stop_on_close = stop_on_close
+        self.url = f"http://127.0.0.1:{port}/"
+        self.proc: subprocess.Popen | None = None
+        self.job = job
+        self.closed_by_ian = False
+
+    def open(self) -> None:
+        if os.environ.get("TRULY_NO_BROWSER") == "1":
+            return
+        self.proc = subprocess.Popen(self_cmd("--window", self.url), cwd=str(ROOT), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=NO_WINDOW if os.name == "nt" else 0)
+        if self.job is not None:
+            from jason.l0_runtime import winjob
+            winjob.assign(self.job, self.proc)
+        import threading
+        threading.Thread(target=self._watch, name="window", daemon=True).start()
+
+    def _watch(self) -> None:
+        from truly_window import NO_WINDOW as NO_ENGINE
+        code = self.proc.wait()
+        if code == NO_ENGINE:
+            import webbrowser
+            say("No window engine on this PC; opening the dashboard in the browser instead.")
+            webbrowser.open(self.url)
+            return
+        self.closed_by_ian = True
+        if not self.stop_on_close:
+            return
+        stop = ROOT / "data" / "STOP"
+        if not (ROOT / "data" / "KILL").exists():
+            stop.parent.mkdir(parents=True, exist_ok=True)
+            stop.write_text("window closed", encoding="utf-8")   # the core's normal clean stop (host.py)
+
+    def linger(self) -> None:
+        """After a crash or an emergency stop, keep the window up until Ian closes it."""
+        if self.proc is not None and self.proc.poll() is None:
+            say("The window stays open so you can see what was happening. Close it when you're done.")
+            self.proc.wait()
+        elif self.proc is None or self.proc.returncode == 3:
+            wait_for_enter()
+
+
+def window_cmd(argv: list[str]) -> int:
+    from truly_window import run
+    url = argv[0] if argv else f"http://127.0.0.1:{observe_port()}/"
+    return run(url, ROOT)
+
+
+def start(windowless: bool = False) -> int:
+    if not windowless and owns_console() and os.environ.get("TRULY_NO_BROWSER") != "1":
+        return relaunch_windowless()
     set_title("Truly")
     say(f"Truly {version()}  -  folder: {ROOT}")
     for rel in seed_defaults():
         say(f"  wrote default {rel}")
     port = observe_port()
-    open_browser = os.environ.get("TRULY_NO_BROWSER") != "1"
     if already_running(port):
-        say("Truly is already running. Opening the dashboard.")
-        if open_browser:
-            import webbrowser
-            webbrowser.open(f"http://127.0.0.1:{port}/")
+        say("Truly is already running. Opening her window.")
+        extra = Window(port, stop_on_close=False)
+        extra.open()
+        if extra.proc is not None:
+            extra.proc.wait()
+            time.sleep(0.5)          # let the watcher open the browser if there was no window engine
         return 0
 
     from jason.l0_runtime import winjob
     logs = ROOT / "data" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     obs_log = open(logs / "observe.log", "ab")
-    args = ["--observe"] + (["--open"] if open_browser else [])
-    flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
-    observe = subprocess.Popen(self_cmd(*args), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=obs_log,
+    flags = NO_WINDOW if os.name == "nt" else 0
+    observe = subprocess.Popen(self_cmd("--observe"), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=obs_log,
                                stderr=subprocess.STDOUT, creationflags=flags)
-    job = winjob.make_job()          # kill-on-close: the dashboard never outlives this window
+    job = winjob.make_job()          # kill-on-close: the dashboard and the window never outlive Truly
     winjob.assign(job, observe)
+    window = Window(port, job)
+    window.open()
 
     from jason.l0_runtime.host import Host
     kill = ROOT / "data" / "KILL"
@@ -151,19 +238,19 @@ def start() -> int:
     try:
         host = Host().boot()
         say(f"Truly is running (brain: {host.brain_mode}). Dashboard: http://127.0.0.1:{port}/")
-        say("To stop: the Stop button in the dashboard, Ctrl+C here, or close this window.")
+        say("To stop: close Truly's window, use its Stop button, or press Ctrl+C here.")
         host.run_until_stopped()
     except Exception:  # noqa: BLE001
         code = 1
         text = traceback.format_exc()
         (logs / "truly-crash.log").open("a", encoding="utf-8").write(time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n")
         say(text)
-        say("Truly stopped because of an error (saved in data/logs/truly-crash.log). The dashboard stays open.")
-        wait_for_enter()
+        say("Truly stopped because of an error (saved in data/logs/truly-crash.log).")
+        window.linger()
     else:
         if kill.exists():
-            say("Emergency stop. The dashboard stays open so you can see what was happening.")
-            wait_for_enter()
+            say("Emergency stop.")
+            window.linger()
     finally:
         if observe.poll() is None:
             observe.terminate()
@@ -215,6 +302,14 @@ def selfcheck() -> int:
         say(f"  {'ok ' if ok else 'BAD'} {label}: {path}")
         if not ok:
             problems.append(label)
+    if os.name == "nt":                       # Truly's window (ADR-0019)
+        try:
+            import webview  # noqa: F401
+            import clr  # noqa: F401  (pythonnet: how the window reaches WebView2)
+            say("  ok  window engine")
+        except Exception as exc:  # noqa: BLE001
+            problems.append("window engine")
+            say(f"  BAD window engine: {exc}")
     if not core_persona(ROOT):
         problems.append("core persona")
         say("  BAD core persona (voice-contract.md §1a) is empty")
@@ -251,6 +346,10 @@ def main(argv: list[str]) -> int:
         from jason.chat import main as chat_main
         sys.argv = ["jason.chat", *argv[1:]]
         return chat_main() or 0
+    if cmd == "--window":
+        return window_cmd(argv[1:])
+    if cmd == "--run":
+        return start(windowless=True)
     if cmd == "--stop":
         return sentinel("STOP")
     if cmd == "--kill":
