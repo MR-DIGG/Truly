@@ -1,6 +1,6 @@
-"""L4 Action (L4 spec; ADR-0011): Jason's hands.
+"""L4 Action (L4 spec; ADR-0017): Truly's hands.
 
-Every capability goes through one pipeline, each step an event on the trace:
+Every capability, built in or from a connected app, goes through one pipeline, each step an event:
 
     requested → validated → permission query → L7 decision → (ask Ian ↺) → permitted/denied
               → audit pre-record → started → completed / failed / timeout → result back to L3
@@ -13,7 +13,6 @@ import hashlib
 import json
 import threading
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -21,101 +20,100 @@ from jason.l0_runtime.bus import EventBus
 from jason.l0_runtime.ids import ulid
 from jason.l7_governance import Governance, canon
 
-ASK_ANSWERS = ("once", "session", "standing", "deny")
+from . import basics, files
+from .base import EFFECT_WORDS, Capability, ToolCtx, ToolError, ToolResult  # noqa: F401 — re-exported
+from .journal import Journal
+
+ASK_ANSWERS = ("once", "always", "deny")
 
 
-@dataclass
-class Capability:
-    name: str
-    tier: int
-    side_effects: str          # none | reversible | irreversible
-    timeout_ms: int
-    description: str           # what the model reads
-    args: dict = field(default_factory=dict)   # name -> (type, required, help)
-    scope: str = "none"        # path:<arg> | app:<arg> | none
-    executor: str = "inprocess"
+def _internal(name: str, desc: str) -> Capability:
+    return Capability(name, "change", 2000, desc, source="Truly herself")
 
 
-def _cap(name, tier, effects, timeout_ms, desc, args=None, scope="none", executor="inprocess") -> Capability:
-    return Capability(name, tier, effects, timeout_ms, desc, args or {}, scope, executor)
+# Truly's own things, reached through her own tags rather than the tool list (ADR-0007, ADR-0014).
+INTERNAL_CAPS = [
+    _internal("jason.persona.edit", "Add one line to Truly's living persona (persona/living.md); gated by ADR-0007 checks."),
+    _internal("jason.voice.edit", "Change the voice Truly speaks in (always / session / reply); versioned and revertible, "
+                                  "Ian can lock it (ADR-0014)."),
+]
+INTERNAL = {c.name for c in INTERNAL_CAPS}
+BUILT_IN: dict[str, Capability] = {c.name: c for c in files.capabilities() + basics.capabilities() + INTERNAL_CAPS}
+# Kept for callers that want the built-in catalog; connected apps are added per call by Actions.registry().
+REGISTRY = BUILT_IN
 
 
-REGISTRY: dict[str, Capability] = {c.name: c for c in [
-    _cap("clock.now", 0, "none", 500, "The current local date and time."),
-    _cap("fs.list_dir", 1, "none", 5000, "List a folder: names, sizes, dates. Folders first.",
-         {"path": ("str", True, "folder path")}, "path:path"),
-    _cap("fs.read_file", 1, "none", 5000, "Read a text file (first 12,000 characters).",
-         {"path": ("str", True, "file path")}, "path:path"),
-    _cap("fs.search", 1, "none", 12000, "Find files under a folder by name pattern and/or containing some text.",
-         {"folder": ("str", True, "where to look"), "name": ("str", False, "glob like *.md (default all)"),
-          "text": ("str", False, "text the file must contain (case-insensitive)")}, "path:folder"),
-    _cap("fs.write_file", 2, "reversible", 5000, "Create a NEW text file. Fails if it already exists.",
-         {"path": ("str", True, "new file path"), "content": ("str", True, "full text")}, "path:path"),
-    _cap("fs.overwrite_file", 3, "reversible", 5000,
-         "Replace an existing text file's contents. Asks Ian first; the old version is backed up.",
-         {"path": ("str", True, "existing file"), "content": ("str", True, "full new text")}, "path:path"),
-    _cap("fs.move_to_trash", 2, "reversible", 10000, "Move a file or folder to the Recycle Bin (Ian can restore it).",
-         {"path": ("str", True, "file or folder")}, "path:path"),
-    _cap("app.open", 2, "reversible", 5000,
-         "Open a file or folder in its usual app, or start an app by name (notepad, calc, explorer, mspaint...).",
-         {"target": ("str", True, "path, or app name")}, "app:target", "os"),
-    _cap("clock.set_reminder", 2, "reversible", 2000,
-         "Remind Ian later: a pop-up and a chat message. Give 'at' (YYYY-MM-DD HH:MM or HH:MM, local) or 'in_minutes'.",
-         {"text": ("str", True, "what to remind him"), "at": ("str", False, "local time"),
-          "in_minutes": ("num", False, "minutes from now")}),
-    _cap("clock.list_reminders", 1, "none", 1000, "List upcoming reminders."),
-    _cap("clock.cancel_reminder", 2, "reversible", 1000, "Cancel a reminder by id.",
-         {"id": ("str", True, "reminder id")}),
-    _cap("proc.run_script", 2, "reversible", 125000,
-         "Run a Python script in a sandbox (standard library only). It can read files in allowed folders, writes only to "
-         "its own scratch folder, has no network. Whatever it prints comes back to you.",
-         {"code": ("str", True, "python source"), "timeout_s": ("num", False, "default 20, max 120")},
-         executor="sandbox"),
-    _cap("jason.persona.edit", 2, "reversible", 2000,
-         "Add one line to Truly's living persona (persona/living.md); gated by ADR-0007 checks."),
-    _cap("jason.voice.edit", 2, "reversible", 2000,
-         "Change the voice Truly speaks in (always / session / reply); permanent changes are versioned and revertible, "
-         "Ian can lock it (ADR-0014)."),
-]}
-
-# Not offered to the model in the tool list: it reaches these through its own tags.
-INTERNAL = {"jason.persona.edit", "jason.voice.edit"}
-
-
-def catalog_for_prompt() -> str:
-    lines = []
-    for c in REGISTRY.values():
-        if c.name in INTERNAL:
+def validate(cap: Capability, args: dict) -> list[str]:
+    if not isinstance(args, dict):
+        return ["args must be an object"]
+    errors = []
+    for name, (typ, required, _h) in cap.args.items():
+        v = args.get(name)
+        if v is None or v == "":
+            if required:
+                errors.append(f"missing '{name}'")
             continue
-        a = ", ".join(f"{k}{'' if req else '?'}: {help_}" for k, (_t, req, help_) in c.args.items())
-        lines.append(f"- {c.name}({a}) — {c.description}")
-    return "\n".join(lines)
+        if typ == "str" and not isinstance(v, str):
+            errors.append(f"'{name}' must be text")
+        if typ == "num" and (isinstance(v, bool) or not isinstance(v, (int, float))):
+            try:
+                float(v)
+            except (TypeError, ValueError):
+                errors.append(f"'{name}' must be a number")
+        if typ == "bool" and not isinstance(v, bool) and str(v).lower() not in ("true", "false", "yes", "no"):
+            errors.append(f"'{name}' must be true or false")
+    extra = set(args) - set(cap.args)
+    if extra:
+        errors.append("unknown argument(s): " + ", ".join(sorted(extra)))
+    return errors
 
 
-@dataclass
-class ToolResult:
-    ok: bool
-    output: str = ""          # what the model reads
-    summary: str = ""         # one line for Ian and the trace
-    error: str = ""
-    denied: bool = False
-    tool_request_id: str = ""
+def targets_of(cap: Capability, args: dict, root: Path, services: dict) -> tuple[list[tuple], object]:
+    """[(kind, value, effect, key)], plus any extra the resolver hands the handler (fs.undo's journal entry)."""
+    extra = None
+    if cap.resolve is not None:
+        out = cap.resolve(args, root, services)
+        if isinstance(out, tuple):
+            out, extra = out
+        return list(out), extra
+    t = []
+    for kind, arg, effect in cap.targets:
+        if kind == "path":
+            t.append(("path", canon(args[arg], root), effect, arg))
+        else:
+            t.append((kind, args.get(arg, arg) if kind != "connection" else arg, effect, arg))
+    return t, extra
 
 
-class ToolError(Exception):
-    """An expected failure with a plain-words message (file not found, not a text file, …)."""
+def scope_text(targets: list[tuple]) -> str:
+    return " → ".join(str(v) for _k, v, _e, _key in targets) or "-"
 
 
-@dataclass
-class ToolCtx:
-    root: Path
-    data_dir: Path
-    gov: Governance
-    reminders: object
-    opener: Callable[[str], None] | None
-    tid: str
-    scope: str
-    progress: Callable[[str], None]
+def ask_prompt(cap: Capability, targets: list[tuple], d, goal: str) -> str:
+    """Template, not a model call (L4 §9): what, where, why I'm asking, whether it's undoable — in Truly's voice."""
+    named = {key: (Path(v).name or v) if kind == "path" else v for kind, v, _e, key in targets}
+    named.update({key + "_dir": Path(v).parent.as_posix() for kind, v, _e, key in targets if kind == "path"})
+    try:
+        what = (cap.ask_words or f"use {cap.name}").format(**named)
+    except (KeyError, IndexError):
+        what = f"use {cap.name} on {scope_text(targets)}"
+    first = next((v for kind, v, _e, _k in targets if kind == "path"), None)
+    where = f" in {Path(first).parent.as_posix()}" if first and "_dir}" not in (cap.ask_words or "") else ""
+    if cap.effect == "remove":
+        why_ask = "Removing anything needs your yes."
+    elif d.offer and d.offer.get("kind") == "place":
+        why_ask = "That's outside the folders I can " + ("change" if d.offer["level"] == "change" else "look in") + \
+                  " on my own."
+    elif d.offer and d.offer.get("kind") == "app":
+        why_ask = "It isn't on my list of apps."
+    else:
+        why_ask = d.reason[:1].upper() + d.reason[1:] + "." if d.reason else ""
+    undo = {"make": " I can undo it.", "change": " I can undo it.",
+            "remove": " It goes to the Recycle Bin, so you can get it back."}.get(cap.effect, "")
+    if cap.source not in ("built in", "Truly herself"):
+        undo = ""
+    why = f" It's for: {goal.rstrip('.')}." if goal else ""
+    return f"I'd like to {what}{where}. {why_ask}{undo}{why} Go ahead?".replace("  ", " ")
 
 
 class Asks:
@@ -139,6 +137,8 @@ class Asks:
             item = self._pending.get(tid or "")
         if not item:
             return False
+        if answer == "always" and "always" not in item["info"]["options"]:
+            answer = "once"
         item["answer"] = answer
         item["event"].set()
         return True
@@ -163,88 +163,86 @@ class Asks:
             return [{"tool_request_id": k, **v["info"]} for k, v in self._pending.items()]
 
 
-def validate(cap: Capability, args: dict) -> list[str]:
-    if not isinstance(args, dict):
-        return ["args must be an object"]
-    errors = []
-    for name, (typ, required, _h) in cap.args.items():
-        v = args.get(name)
-        if v is None or v == "":
-            if required:
-                errors.append(f"missing '{name}'")
-            continue
-        if typ == "str" and not isinstance(v, str):
-            errors.append(f"'{name}' must be text")
-        if typ == "num" and (isinstance(v, bool) or not isinstance(v, (int, float))):
-            try:
-                float(v)
-            except (TypeError, ValueError):
-                errors.append(f"'{name}' must be a number")
-    extra = set(args) - set(cap.args)
-    if extra:
-        errors.append("unknown argument(s): " + ", ".join(sorted(extra)))
-    return errors
-
-
-def looks_like_path(t: str) -> bool:
-    return any(ch in t for ch in "/\\") or (len(t) > 1 and t[1] == ":") or t.startswith("~") or \
-        ("." in t and not t.endswith(":") and " " not in t)
-
-
-def scope_of(cap: Capability, args: dict, root: Path) -> str:
-    kind, _, arg = cap.scope.partition(":")
-    if kind == "path":
-        return canon(args[arg], root)
-    if kind == "app":
-        t = str(args[arg]).strip()
-        return canon(t, root) if looks_like_path(t) else t.lower()
-    return "-"
-
-
-def ask_prompt(cap: Capability, scope: str, args: dict, goal: str) -> str:
-    """Template, not a model call (L4 §9). In Jason's voice: what, on what, why, and whether it's undoable."""
-    name = Path(scope).name if "/" in scope else scope
-    what = {
-        "fs.overwrite_file": f"I need to overwrite {name} (I'll keep a backup of the current version).",
-        "fs.write_file": f"I'd like to create {scope}, which is outside the folders I can write in on my own.",
-        "fs.move_to_trash": f"I'd like to move {scope} to the Recycle Bin.",
-        "fs.read_file": f"I'd like to read {scope}, which is outside the folders I can read without asking.",
-        "fs.list_dir": f"I'd like to look inside {scope}, which is outside the folders I can read without asking.",
-        "fs.search": f"I'd like to search {scope}, which is outside the folders I can read without asking.",
-        "app.open": f"I'd like to open {args.get('target', scope)}.",
-    }.get(cap.name, f"I'd like to use {cap.name} on {scope}.")
-    why = f" It's for: {goal.rstrip('.')}." if goal else ""
-    return f"{what}{why} Go ahead?"
-
-
 class Actions:
     def __init__(self, bus: EventBus, gov: Governance, *, root: Path | None = None, data_dir: Path | None = None,
-                 reminders=None, opener: Callable[[str], None] | None = None, artifacts=None):
+                 reminders=None, opener: Callable[[str], None] | None = None, artifacts=None, drives=None,
+                 connections=None):
         self.bus, self.gov = bus, gov
         self.root = Path(root or gov.root)
         self.data_dir = Path(data_dir) if data_dir else Path(gov.kill_file).parent
-        self.reminders = reminders
-        self.opener = opener
         self.artifacts = artifacts
+        self.journal = Journal(self.data_dir / "journal.ndjson")
+        self.services = {"reminders": reminders, "opener": opener, "journal": self.journal, "drives": drives,
+                         "connections": connections}
         self.asks = Asks()
         self.asker: Callable[[str, dict], None] | None = None   # set by the brain: shows the question to Ian
         self._calls: dict[str, int] = {}
 
+    # services can be swapped after construction (the host and tests do)
+    @property
+    def reminders(self):
+        return self.services["reminders"]
+
+    @reminders.setter
+    def reminders(self, v):
+        self.services["reminders"] = v
+
+    @property
+    def opener(self):
+        return self.services["opener"]
+
+    @opener.setter
+    def opener(self, v):
+        self.services["opener"] = v
+
+    @property
+    def connections(self):
+        return self.services["connections"]
+
+    @connections.setter
+    def connections(self, v):
+        self.services["connections"] = v
+        self.gov.connections = v
+
+    # ------------------------------------------------------------------ the catalog
+    def registry(self) -> dict[str, Capability]:
+        reg = dict(BUILT_IN)
+        c = self.services.get("connections")
+        if c is not None:
+            for cap in c.capabilities():
+                reg.setdefault(cap.name, cap)
+        return reg
+
+    def tool_names(self) -> list[str]:
+        return sorted(n for n in self.registry() if n not in INTERNAL)
+
+    def catalog_for_prompt(self) -> str:
+        lines, apps = [], []
+        for cap in self.registry().values():
+            if cap.name in INTERNAL:
+                continue
+            a = ", ".join(f"{k}{'' if req else '?'}: {help_}" for k, (_t, req, help_) in cap.args.items())
+            line = f"- {cap.name}({a}) — {cap.description}"
+            (apps if cap.source != "built in" else lines).append(line)
+        if apps:
+            lines += ["", "CONNECTED APPS (Ian's other programs on this PC):"] + apps
+        return "\n".join(lines)
+
     # ------------------------------------------------------------------ public
     def invoke(self, capability: str, args: dict, *, goal: str, request_id: str, thread_id: str, step_id: str,
                step_span: str, cancel: threading.Event | None = None) -> ToolResult:
-        cap = REGISTRY.get(capability)
+        cap = self.registry().get(capability)
         if cap is None or capability in INTERNAL:
             return ToolResult(False, error=f"there's no tool called {capability}",
                               output=f"ERROR: there's no tool called {capability}. Use one from the list.")
-        from jason.l4_action import tools  # local import: tools uses this module's types
-        return self._pipeline(cap, args, lambda ctx: tools.run(cap, args, ctx), goal=goal, request_id=request_id,
+        return self._pipeline(cap, args, lambda ctx: cap.handler(args, ctx), goal=goal, request_id=request_id,
                               thread_id=thread_id, step_id=step_id, step_span=step_span, cancel=cancel)
 
     def run(self, capability: str, scope: str, args_text: str, fn: Callable[[], str], *, request_id: str,
             thread_id: str, step_id: str, step_span: str) -> tuple[bool, str]:
-        """Internal capabilities (jason.persona.edit): same pipeline, the work is a callable."""
-        cap = REGISTRY[capability]
+        """Internal capabilities (jason.persona.edit, jason.voice.edit): same pipeline, the work is a callable.
+        They act only on Truly's own persona and voice, which have their own gates (ADR-0007, ADR-0014)."""
+        cap = BUILT_IN[capability]
         res = self._pipeline(cap, {"_text": args_text}, lambda ctx: (fn(), ""), goal="", request_id=request_id,
                              thread_id=thread_id, step_id=step_id, step_span=step_span, scope=scope, validate_args=False)
         return res.ok, res.summary if res.ok else res.error
@@ -268,24 +266,28 @@ class Actions:
 
         args_text = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
         errors = validate(cap, args) if validate_args else []
-        if scope is None:
+        targets, extra = [], None
+        if not errors and validate_args:
             try:
-                scope = "-" if errors else scope_of(cap, args, self.root)
+                targets, extra = targets_of(cap, args, self.root, self.services)
+            except ToolError as exc:
+                errors.append(str(exc))
             except (OSError, ValueError) as exc:
-                scope, errors = "-", errors + [f"bad path: {exc}"]
+                errors.append(f"bad path: {exc}")
+        scope = scope or scope_text(targets)
         self.bus.publish("brain.step.tool_requested", {"request_id": request_id, "step_id": step_id, "tool_request_id": tid,
                                                        "capability": cap.name, "scope": scope},
                          request_id=request_id, thread_id=thread_id, span_id=step_span)
         pub("tool.requested", {"request_id": request_id, "step_id": step_id, "tool_request_id": tid, "capability": cap.name,
                                "scope": scope, "args_hash": "sha256:" + hashlib.sha256(args_text.encode()).hexdigest(),
-                               "dry_run": False})
+                               "dry_run": False, "source": cap.source})
         pub("tool.validated", {"tool_request_id": tid, "ok": not errors, "errors": errors},
             level="warn" if errors else "info")
         if errors:
             return done(ToolResult(False, error="; ".join(errors), output="ERROR: " + "; ".join(errors),
-                                   summary=f"{cap.name}: bad arguments"))
+                                   summary=f"{cap.name}: {'; '.join(errors)}"[:140]))
 
-        # budget (permissions-model.md §3 step 3)
+        # budget (permissions-model.md §3 step 2)
         limit = int(self.gov.policy.get("budgets", {}).get("tool_calls_per_request", 20))
         used = self._calls.get(request_id, 0) + (0 if cap.name in INTERNAL else 1)
         self._calls[request_id] = used
@@ -298,23 +300,20 @@ class Actions:
             return done(ToolResult(False, denied=True, error="tool budget used up", summary=f"{cap.name}: budget used up",
                                    output=f"DENIED: you've used {limit} tools on this request. Stop and answer with what you have."))
 
-        pub("tool.permission.query", {"tool_request_id": tid, "tier_required": cap.tier, "scope": scope,
-                                      "side_effects": cap.side_effects})
-        d = self.gov.decide(cap.name, scope, cap.tier, cap.side_effects)
-        pub("policy.decision", {"tool_request_id": tid, "decision": d.decision, "reason": d.reason,
-                                "tier_required": cap.tier, "tier_granted": d.tier_granted, "rule": d.rule})
-        # policy allows count as standing grants on the event (schema: standing | session | once)
-        grant_type, decided_by = (d.grant_type if d.grant_type in ("session", "once") else "standing"), "policy"
+        pub("tool.permission.query", {"tool_request_id": tid, "effect": cap.effect, "scope": scope,
+                                      "targets": [{"kind": k, "value": str(v), "effect": e} for k, v, e, _ in targets]})
+        d = self.gov.decide(cap.name, [(k, str(v), e) for k, v, e, _ in targets])
+        pub("policy.decision", {"tool_request_id": tid, "decision": d.decision, "reason": d.reason, "rule": d.rule,
+                                "effect": cap.effect})
+        grant_type, decided_by = d.grant_type, "policy"
         if d.decision == "ask":
-            answer = self._ask(cap, scope, args, goal, tid, pub, request_id, thread_id, cancel, step_span)
+            answer = self._ask(cap, targets, d, goal, tid, pub, request_id, thread_id, cancel, step_span)
             self.gov.audit.append({"kind": "answer", "tool_request_id": tid, "capability": cap.name, "scope": scope,
                                    "answer": answer, "request_id": request_id})
-            if answer in ("once", "session", "standing"):
+            if answer in ("once", "always"):
                 grant_type, decided_by = answer, "user"
-                if answer != "once":
-                    self.gov.grants.add(answer, cap.name, scope)
-                    pub("policy.grant.added", {"capability": cap.name, "scope": scope, "grant_type": answer, "actor": "ian"})
-                    self.gov.audit.append({"kind": "grant", "capability": cap.name, "scope": scope, "grant_type": answer})
+                if answer == "always" and d.offer:
+                    self._remember(d.offer, pub)
             else:
                 why = {"deny": "Ian said no", "timeout": "no answer within the time limit",
                        "cancelled": "the request was stopped"}.get(answer, "not allowed")
@@ -327,23 +326,26 @@ class Actions:
                                    "reason": d.reason, "request_id": request_id})
             pub("tool.denied", {"tool_request_id": tid, "reason": d.reason, "decided_by": "policy"}, "warn")
             return done(ToolResult(False, denied=True, error=d.reason, summary=f"{cap.name}: not allowed ({d.reason})",
-                                   output=f"DENIED by policy: {d.reason}. Don't retry; tell Ian plainly."))
+                                   output=f"DENIED: {d.reason}. Don't retry; tell Ian plainly."))
         pub("tool.permitted", {"tool_request_id": tid, "grant_type": grant_type, "decided_by": decided_by})
 
         # no unaudited actions: the pre-record must land before execution
         try:
             rec_hash, _prev = self.gov.audit.append({"kind": "tool", "tool_request_id": tid, "capability": cap.name,
                                                      "scope": scope, "decision": "allow", "grant_type": grant_type,
-                                                     "request_id": request_id})
+                                                     "request_id": request_id, "source": cap.source})
         except OSError as exc:
             pub("tool.failed", {"tool_request_id": tid, "error_class": "AuditWriteFailed", "message": str(exc)[:200],
                                 "retryable": False}, "error")
             return done(ToolResult(False, error="couldn't write the audit record, so I didn't do it"))
         pub("tool.audit", {"tool_request_id": tid, "record_hash": rec_hash})
         pub("tool.started", {"tool_request_id": tid, "executor": cap.executor, "timeout_ms": cap.timeout_ms})
-        ctx = ToolCtx(root=self.root, data_dir=self.data_dir, gov=self.gov, reminders=self.reminders,
-                      opener=self.opener, tid=tid, scope=scope,
-                      progress=lambda note: pub("tool.progress", {"tool_request_id": tid, "note": note[:200]}))
+        paths = {key: v for _k, v, _e, key in targets}
+        if extra is not None:
+            paths["_entry"] = extra
+        ctx = ToolCtx(root=self.root, data_dir=self.data_dir, gov=self.gov, tid=tid, paths=paths,
+                      progress=lambda note: pub("tool.progress", {"tool_request_id": tid, "note": note[:200]}),
+                      services=self.services, request_id=request_id)
         box: dict = {}
 
         def target() -> None:
@@ -372,12 +374,40 @@ class Actions:
         pub("tool.completed", {"tool_request_id": tid, "ok": True, "duration_ms": ms, "output_summary": summary[:300],
                                "artifacts": [a["hash"] for a in arts], "usage": {"duration_ms": ms},
                                "summary": summary[:140]}, artifacts=arts or None)
+        if cap.name == "fs.undo" and isinstance(extra, dict):
+            pub("fs.change.undone", {"change_id": extra["id"], "actor": "ian" if request_id.startswith("ian-") else "truly",
+                                     "summary": summary[:140]})
         return done(ToolResult(True, output=output or summary, summary=summary))
 
-    def _ask(self, cap, scope, args, goal, tid, pub, request_id, thread_id, cancel, step_span) -> str:
-        prompt = ask_prompt(cap, scope, args, goal)
-        options = ["once", "session", "deny"] + (["standing"] if cap.tier < 4 else [])
-        info = {"prompt": prompt, "capability": cap.name, "scope": scope, "tier": cap.tier, "options": options,
+    def _remember(self, offer: dict, pub) -> None:
+        """Ian answered "always": the place, app or action is remembered (and shown in the dashboard)."""
+        if offer["kind"] == "place":
+            self.gov.places.set(offer["path"], offer["level"])
+            place, level = offer["path"], offer["level"]
+        elif offer["kind"] == "app":
+            self.gov.places.allow_app(offer["app"])
+            place, level = "app:" + offer["app"], "open"
+        else:
+            cid, _, action = offer["action"].partition(".")
+            self.services["connections"].set_rule(cid, action, "always", actor="ian")
+            place, level = "action:" + offer["action"], "always"
+        pub("policy.place.changed", {"place": place, "level": level, "actor": "ian",
+                                     "summary": f"Ian allowed {level} on {place}"[:140]})
+        self.gov.audit.append({"kind": "place", "place": place, "level": level, "actor": "ian"})
+
+    def _ask(self, cap, targets, d, goal, tid, pub, request_id, thread_id, cancel, step_span) -> str:
+        prompt = ask_prompt(cap, targets, d, goal)
+        options = ["once"] + (["always"] if d.offer else []) + ["deny"]
+        always_words = ""
+        if d.offer and d.offer["kind"] == "place":
+            always_words = f"Yes, and let her {'change things' if d.offer['level'] == 'change' else 'look'} in " \
+                           f"{Path(d.offer['path']).name or d.offer['path']} from now on"
+        elif d.offer and d.offer["kind"] == "app":
+            always_words = f"Yes, and let her open {d.offer['app']} any time"
+        elif d.offer:
+            always_words = "Yes, and don't ask again for this"
+        info = {"prompt": prompt, "capability": cap.name, "scope": scope_text(targets), "effect": cap.effect,
+                "options": options, "always_words": always_words, "offer": d.offer,
                 "request_id": request_id, "thread_id": thread_id}
         self.asks.open(tid, info)
         pub("tool.confirm.needed", {"tool_request_id": tid, "prompt": prompt})
@@ -389,3 +419,8 @@ class Actions:
         self.asker(tid, info)
         timeout = float(self.gov.policy.get("escalation", {}).get("ask_timeout_s", 120))
         return self.asks.wait(tid, timeout, cancel)
+
+
+def catalog_for_prompt() -> str:
+    """The built-in catalog (no connected apps); the brain uses Actions.catalog_for_prompt()."""
+    return "\n".join(f"- {c.name} — {c.description}" for c in BUILT_IN.values() if c.name not in INTERNAL)
