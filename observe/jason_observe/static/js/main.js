@@ -285,7 +285,6 @@ function patch(main, id, sig, build) {
 // ------------------------------------------------------------------ chrome
 let headerSig = "";
 function renderHeader() {
-    renderEarlier();
     const hw = status?.hardware ?? {};
     const right = $("#sys");
     const gpu = hw.gpu_name ? `${hw.gpu_name.replace("NVIDIA GeForce ", "")}${hw.vram_gb ? `, ${Math.round(hw.vram_gb)} GB` : ""}` : "no GPU detected";
@@ -302,7 +301,7 @@ function renderHeader() {
     const route = location.hash.split("/")[1] || "";
     document.querySelectorAll("nav a").forEach((a) => {
         const r = a.dataset.route;
-        a.toggleAttribute("aria-current", r === route || (r === "traces" && route === "trace"));
+        a.toggleAttribute("aria-current", r === route || (r === "history" && (route === "trace" || route === "traces")));
     });
     const fake = $("#fake");
     const brainMode = status?.brain;
@@ -310,20 +309,6 @@ function renderHeader() {
     fake.textContent = "No model is installed yet, so a stand-in brain is playing pretend requests to show how the dashboard works. Run install-jason.cmd to install Truly's brain.";
     const stop = $("#stop");
     stop.hidden = !status || status.core_down;
-}
-// The sidebar's "Earlier" list: the last few things Ian said, newest first; each opens its trace.
-let earlierSig = "";
-function renderEarlier() {
-    const rows = [...order].reverse().slice(0, 8).map((rid) => ({ rid, said: buildPipeline(rid, byRequest.get(rid) ?? []).percept }));
-    const sig = rows.map((r) => `${r.rid}:${r.said}`).join("|") + `|${location.hash}`;
-    if (sig === earlierSig)
-        return;
-    earlierSig = sig;
-    const ul = $("#earlier");
-    ul.replaceChildren(...rows.map((r) => h("li", {}, h("a", { href: `#/trace/${r.rid}`, title: r.said || "",
-        "aria-current": location.hash === `#/trace/${r.rid}` ? "true" : undefined }, r.said || "…"))));
-    if (!rows.length)
-        ul.append(h("li", { class: "muted" }, "Nothing yet."));
 }
 // ------------------------------------------------------------------ Now / trace hero
 function currentRequest() {
@@ -678,12 +663,38 @@ async function loadTraces() {
     traceRows = await api.traces(traceQuery);
     schedule();
 }
-function viewTraces(main) {
-    ensureView(main, "traces", ["head", "table"]);
-    patch(main, "head", "head", () => {
+// History (was Traces): earlier conversations, her file changes with Undo, and every trace.
+function historySig() {
+    return order.slice(-12).map((rid) => `${rid}:${(byRequest.get(rid) ?? []).length}:${replies.get(rid)?.done ?? ""}`).join(",");
+}
+function earlierPanel() {
+    const rows = [...order].reverse().slice(0, 12);
+    const ul = h("ul", { class: "earlier-list" }, ...rows.map((rid) => {
+        const p = buildPipeline(rid, byRequest.get(rid) ?? []);
+        const answer = replies.get(rid)?.text || p.nodes.find((n) => n.stage === "commit")?.summary || "";
+        return h("li", {}, h("a", { href: `#/trace/${rid}` }, h("span", { class: "e-said" }, p.percept || "…"), h("span", { class: "e-answer" }, answer || (p.outcome === "committed" ? "" : "thinking…")), h("span", { class: "e-when" }, p.totalMs !== null ? `answered in ${fmtMs(p.totalMs)}` : "")));
+    }));
+    if (!rows.length)
+        ul.append(h("li", { class: "muted" }, "Nothing yet. Your conversations show here."));
+    return h("section", { class: "panel tools-panel" }, h("h2", {}, "Earlier conversations"), h("p", { class: "hint" }, "Newest first. Open one to see every step she took."), ul);
+}
+function changesPanel() {
+    const d = toolsData;
+    const btn = (label, fn) => h("button", { class: "quiet", type: "button", onclick: fn }, label);
+    const body = !d ? h("p", { class: "muted" }, toolsError || "Loading…")
+        : d.changes.length
+            ? h("ul", { class: "tools-list" }, ...d.changes.map((c) => h("li", {}, h("span", { class: "t-when" }, when(c.at)), h("span", { class: "t-what" }, c.summary), c.undone ? h("span", { class: "muted" }, "undone") : c.undo ? btn("Undo", () => post("/v1/changes/undo", { id: c.id })) : h("span", { class: "muted" }, "can't undo"))))
+            : h("p", { class: "muted" }, "Nothing yet. Every file change she makes shows here with an Undo.");
+    return h("section", { class: "panel tools-panel" }, h("h2", {}, "Her changes"), h("p", { class: "hint" }, "Newest first."), toolsNote ? h("p", { class: "notice", role: "alert" }, toolsNote) : null, body);
+}
+function viewHistory(main) {
+    ensureView(main, "history", ["head", "panels", "thead", "table"]);
+    patch(main, "head", "head", () => h("section", { class: "page-head" }, h("h1", {}, "History"), h("p", {}, "What you've talked about, what she changed, and every step she took.")));
+    patch(main, "panels", historySig() + "|" + JSON.stringify(toolsData?.changes ?? null) + toolsError + toolsNote, () => h("div", { class: "tools-grid" }, earlierPanel(), changesPanel()));
+    patch(main, "thead", "thead", () => {
         const search = h("input", { type: "search", placeholder: "Search what you said or what Truly answered", value: traceQuery,
             "aria-label": "Search traces", oninput: (ev) => { traceQuery = ev.target.value; loadTraces(); } });
-        return h("section", { class: "page-head" }, h("h1", {}, "Traces"), h("p", {}, "Every request Truly has handled, newest first. Open one to see every step and replay it."), search);
+        return h("section", { class: "page-head sub-head" }, h("h2", {}, "Traces"), h("p", {}, "Every request Truly has handled, newest first. Open one to see every step and replay it."), search);
     });
     patch(main, "table", JSON.stringify(traceRows.map((t) => [t.request_id, t.outcome, t.event_count])) + traceQuery, () => {
         const tbl = h("table", { class: "traces" });
@@ -720,7 +731,7 @@ function viewTrace(main, id) {
         else if (selected.kind === "node")
             selected = { kind: "node", node };
     }
-    patch(main, "crumb", "crumb", () => h("p", { class: "crumb" }, h("a", { href: "#/traces" }, "Traces")));
+    patch(main, "crumb", "crumb", () => h("p", { class: "crumb" }, h("a", { href: "#/history" }, "History")));
     patch(main, "hero", heroSig(pipe, false), () => heroFor(pipe, false));
     patchThread(main, pipe, false);
     patch(main, "detail", detailSig(pipe), () => detailFor(pipe));
@@ -838,10 +849,6 @@ function viewTools(main) {
             post("/v1/places", { path: newPlace.path.trim(), level: newPlace.level });
             newPlace.path = "";
         } }, "ask-yes"));
-        // drives
-        const drives = d.drives.length
-            ? h("ul", { class: "tools-list" }, ...d.drives.map((x) => h("li", {}, h("span", { class: "t-what" }, h("strong", {}, x.path), " ", x.label || "(no name)", ` · ${x.kind}`), h("span", { class: "t-when" }, LEVEL_WORDS[x.level] ?? x.level), x.kind === "network" ? h("span", { class: "muted" }, "network: never") : levelPicker(x.path, x.level === "ask" ? "" : x.level, false))))
-            : h("p", { class: "muted" }, "No drives found.");
         // connected apps
         const conns = d.connections;
         const apps = conns.apps.length
@@ -854,10 +861,6 @@ function viewTools(main) {
         const problems = conns.problems?.length
             ? h("ul", { class: "tools-list" }, ...conns.problems.map((p) => h("li", { class: "lvl-warn" }, h("code", {}, p.folder), ` ${p.reason}`)))
             : null;
-        // changes (journal)
-        const changes = d.changes.length
-            ? h("ul", { class: "tools-list" }, ...d.changes.map((c) => h("li", {}, h("span", { class: "t-when" }, when(c.at)), h("span", { class: "t-what" }, c.summary), c.undone ? h("span", { class: "muted" }, "undone") : c.undo ? btn("Undo", () => post("/v1/changes/undo", { id: c.id })) : h("span", { class: "muted" }, "can't undo"))))
-            : h("p", { class: "muted" }, "Nothing yet. Every file change she makes shows here with an Undo.");
         const rem = d.reminders.upcoming.length
             ? h("ul", { class: "tools-list" }, ...d.reminders.upcoming.map((r) => h("li", {}, h("span", { class: "t-when" }, when(r.due)), h("span", { class: "t-what" }, r.text), btn("Cancel", () => post("/v1/reminders/cancel", { id: r.id })))))
             : h("p", { class: "muted" }, "None set. Ask her: \"remind me at 9 to…\"");
@@ -871,7 +874,7 @@ function viewTools(main) {
             ? h("ul", { class: "tools-list" }, ...d.recent_actions.slice(0, 30).map((a) => h("li", { class: a.kind === "deny" ? "lvl-warn" : "" }, h("span", { class: "t-when" }, when(a.at)), h("span", { class: "t-kind" }, kindWord[a.kind] ?? a.kind), h("span", { class: "t-what" }, h("code", {}, a.capability ?? a.place ?? a.connection ?? ""), " ", a.scope && a.scope !== "-" ? a.scope : "", a.level ? ` → ${a.level}` : "", a.state ? ` → ${a.state}` : "", a.answer ? ` → ${ANSWER_LABELS[a.answer] ?? a.answer}` : "", a.reason ? ` (${a.reason})` : ""))))
             : h("p", { class: "muted" }, "Nothing yet.");
         const cat = h("ul", { class: "tools-list" }, ...d.catalog.map((c) => h("li", {}, h("code", { class: "t-name" }, c.name), h("span", { class: "t-what" }, c.description), h("span", { class: `t-tier eff-${c.effect}` }, EFFECT_LABEL[c.effect] ?? c.effect))));
-        return h("div", { class: "tools-grid" }, toolsNote ? h("p", { class: "notice", role: "alert" }, toolsNote) : null, sec("Places she can use", "Look = she can look, read and search. Look and change = she can also add, edit, copy, move and rename (every change can be undone). Off = never. Anywhere else she asks you first, and putting anything in the Recycle Bin always asks.", places, addPlace), sec("Drives", "When you plug a drive in, she tells you, and asks before looking in it.", drives), sec("Connected apps", "Your other programs. A new app stays off until you turn it on. Adding or looking things up just happens; changes ask until you pick \"Just does it\"; removing always asks.", apps, problems), sec("Her changes", "Newest first.", changes), sec("Reminders", "", rem), sec("Apps she can open by name", "Files and folders follow the places above.", openApps), sec("What she did", "From the tamper-evident audit log.", acts), sec("Everything she can do", "", cat));
+        return h("div", { class: "tools-grid" }, toolsNote ? h("p", { class: "notice", role: "alert" }, toolsNote) : null, sec("Places she can use", "Look = she can look, read and search. Look and change = she can also add, edit, copy, move and rename (every change can be undone). Off = never. Anywhere else she asks you first, and putting anything in the Recycle Bin always asks.", places, addPlace), sec("Connected apps", "Your other programs. A new app stays off until you turn it on. Adding or looking things up just happens; changes ask until you pick \"Just does it\"; removing always asks.", apps, problems), sec("Reminders", "", rem), sec("Apps she can open by name", "Files and folders follow the places above.", openApps), sec("What she did", "From the tamper-evident audit log.", acts), sec("Everything she can do", "", cat));
     });
 }
 // ------------------------------------------------------------------ voice (ADR-0014)
@@ -985,8 +988,8 @@ function render() {
     renderHeader();
     const main = $("#main");
     const [, route, arg] = location.hash.split("/");
-    if (route === "traces")
-        viewTraces(main);
+    if (route === "history" || route === "traces")
+        viewHistory(main);
     else if (route === "trace" && arg)
         viewTrace(main, arg);
     else if (route === "events")
@@ -1003,8 +1006,10 @@ window.addEventListener("hashchange", () => {
     if (replay?.timer)
         clearTimeout(replay.timer);
     replay = null;
-    if (location.hash.startsWith("#/traces"))
+    if (onHistory()) {
         loadTraces();
+        loadTools();
+    }
     if (location.hash.startsWith("#/events"))
         frozen = [...firehose];
     if (location.hash.startsWith("#/tools"))
@@ -1013,6 +1018,7 @@ window.addEventListener("hashchange", () => {
         loadVoiceCat();
     render();
 });
+function onHistory() { return location.hash.startsWith("#/history") || location.hash.startsWith("#/traces"); }
 let stopArmed = 0;
 function wireStop() {
     const btn = $("#stop");
@@ -1061,7 +1067,7 @@ async function boot() {
     await Promise.all([poll(), pollMetrics()]);
     setInterval(poll, 1500);
     setInterval(pollMetrics, 5000);
-    setInterval(() => { if (location.hash.startsWith("#/tools"))
+    setInterval(() => { if (location.hash.startsWith("#/tools") || onHistory())
         loadTools(); }, 2500);
     pollVoice();
     setInterval(pollVoice, 3000);
@@ -1078,8 +1084,10 @@ async function boot() {
         voice.releaseTalk();
     } });
     document.addEventListener("pointerdown", () => voice.unlock(), { once: true });
-    if (location.hash.startsWith("#/traces"))
+    if (onHistory()) {
         loadTraces();
+        loadTools();
+    }
     if (location.hash.startsWith("#/tools"))
         loadTools();
     render();
