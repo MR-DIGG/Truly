@@ -236,7 +236,7 @@ class TestBrainVoiceTag(unittest.TestCase):
     def test_permission_is_tier_2_allowed(self):
         rig = Rig()
         try:
-            self.assertEqual(rig.gov.decide("jason.voice.edit", "voice/always", 2, "reversible").decision, "allow")
+            self.assertEqual(rig.gov.decide("jason.voice.edit", []).decision, "allow")
         finally:
             rig.close()
 

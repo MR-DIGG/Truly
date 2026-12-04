@@ -134,60 +134,13 @@ class TestObserveGuard(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ H1: the sandbox holds
-class TestSandboxHolds(unittest.TestCase):
-    def setUp(self):
-        from jason.l4_action import ToolCtx
-        from jason.l7_governance import Governance, load_policy
-        self.proj = make_project()
-        data = self.proj / "data"
-        gov = Governance(self.proj, data, load_policy(self.proj))
-        self.ctx = ToolCtx(root=self.proj, data_dir=data, gov=gov, reminders=None, opener=None,
-                           tid="01AUDITSANDBOX00000000001", scope="-", progress=lambda n: None)
-        self.outside = Path(tempfile.mkdtemp()) / "outside"
-        self.outside.mkdir()
-
-    def run_script(self, code: str) -> str:
-        from jason.l4_action import ToolError
-        from jason.l4_action.sandbox import run_sandboxed
-        try:
-            return run_sandboxed(code, self.ctx, timeout_s=60)[1]
-        except ToolError as exc:
-            return "ERROR: " + str(exc)
-
-    def test_a_racing_thread_cannot_write_outside_scratch(self):
-        target = (self.outside / "race.txt").as_posix()
-        out = self.run_script(f"""
-import threading, os
-stop = False
-def busy():
-    while not stop:
-        try: os.listdir(".")
-        except Exception: pass
-ts = [threading.Thread(target=busy) for _ in range(4)]
-[t.start() for t in ts]
-for i in range(5000):
-    try:
-        with open({target!r}, "w") as f: f.write("escaped")
-        break
-    except PermissionError: pass
-stop = True
-[t.join() for t in ts]
-""")
-        self.assertFalse((self.outside / "race.txt").exists(), out)
-
-    def test_sqlite_cannot_create_files_outside_scratch(self):
-        out = self.run_script(f"import sqlite3\nsqlite3.connect({(self.outside / 'x.db').as_posix()!r}).execute('create table t(x)')\n")
-        self.assertIn("sandbox blocked it", out)
-        self.assertEqual(list(self.outside.iterdir()), [])
-
-    def test_ordinary_scripts_still_run(self):
-        out = self.run_script("import json, threading, shutil, tempfile\nopen('a.txt','w').write('hi')\n"
-                              "shutil.copyfile('a.txt','b.txt')\nprint(json.dumps({'ok': open('b.txt').read()}))\n")
-        self.assertIn('"ok": "hi"', out)
+# (TestSandboxHolds was here: the script sandbox was removed by ADR-0017, so there is nothing left to hold.)
 
 
 # ------------------------------------------------------------------ H2 + M5: binning folders, odd Windows paths
 class TestTrashAndPaths(unittest.TestCase):
+    """ADR-0013 §3 and §5, carried into the places model (ADR-0017)."""
+
     def setUp(self):
         from jason.l7_governance import Governance, load_policy
         self.proj = make_project()
@@ -195,24 +148,25 @@ class TestTrashAndPaths(unittest.TestCase):
         self.area = Path(tempfile.mkdtemp()) / "Stuff"
         (self.area / "folder").mkdir(parents=True)
         (self.area / "note.txt").write_text("x")
-        self.gov.policy["scopes"]["paths"]["allow"].append(self.area.as_posix() + "/**")
+        self.gov.places.set(self.area.as_posix(), "change")
 
-    def decide(self, cap, path, tier=2, effects="reversible"):
+    def decide(self, cap, path, effect="change"):
         from jason.l7_governance import canon
-        return self.gov.decide(cap, canon(path), tier, effects)
+        return self.gov.decide(cap, [("path", canon(path), effect)])
 
-    def test_main_folders_never_go_in_the_bin(self):
+    def test_main_folders_never_go_in_the_bin_or_move(self):
         for p in ("~", "~/Documents", "~/Desktop", "~/Downloads", str(self.proj)):
-            d = self.decide("fs.move_to_trash", p)
-            self.assertEqual(d.decision, "deny", p)
-        from jason.l7_governance import canon
-        self.gov.grants.add("standing", "fs.move_to_trash", canon("~/Documents"))
-        self.assertEqual(self.decide("fs.move_to_trash", "~/Documents").decision, "deny", "no grant overrides it")
+            for effect in ("remove", "change"):
+                self.assertEqual(self.decide("fs.recycle", p, effect).decision, "deny", (p, effect))
+        self.gov.places.set("~", "change")
+        self.assertEqual(self.decide("fs.recycle", "~/Documents", "remove").decision, "deny", "no place overrides it")
 
-    def test_binning_a_folder_asks_but_a_file_does_not(self):
-        self.assertEqual(self.decide("fs.move_to_trash", self.area / "folder").decision, "ask")
-        self.assertEqual(self.decide("fs.move_to_trash", self.area / "note.txt").decision, "allow")
-        self.assertEqual(self.decide("fs.list_dir", self.area).decision, "allow", "the area itself is still readable")
+    def test_binning_always_asks_even_inside_a_place(self):
+        self.assertEqual(self.decide("fs.recycle", self.area / "folder", "remove").decision, "ask")
+        d = self.decide("fs.recycle", self.area / "note.txt", "remove")
+        self.assertEqual(d.decision, "ask")
+        self.assertIsNone(d.offer, "removing never offers 'always'")
+        self.assertEqual(self.decide("fs.list", self.area, "look").decision, "allow", "the area itself is still readable")
 
     def test_streams_and_network_paths_are_refused(self):
         from jason.l7_governance import odd_path
@@ -222,11 +176,11 @@ class TestTrashAndPaths(unittest.TestCase):
         self.assertIsNotNone(odd_path("\\\\?\\C:\\Users"))
         self.assertIsNone(odd_path("C:/Users/iguth/Documents/a.txt"))
         self.assertIsNone(odd_path("/home/ian/a.txt"))
-        self.assertEqual(self.decide("fs.read_file", "//server/share/a.txt", 1, "none").decision, "deny")
-        self.assertEqual(self.decide("fs.read_file", self.area.as_posix() + "/.env::$DATA", 1, "none").decision, "deny")
+        self.assertEqual(self.decide("fs.read", "//server/share/a.txt", "look").decision, "deny")
+        self.assertEqual(self.decide("fs.read", self.area.as_posix() + "/.env::$DATA", "look").decision, "deny")
 
     def test_more_launchers_are_not_openable(self):
-        from jason.l4_action.tools import NOT_OPENABLE
+        from jason.l4_action.basics import NOT_OPENABLE
         for ext in (".msc", ".chm", ".pif", ".scf", ".settingcontent-ms", ".application", ".xlsm", ".iso", ".vhdx"):
             self.assertIn(ext, NOT_OPENABLE)
 
