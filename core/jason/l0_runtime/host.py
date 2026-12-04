@@ -280,7 +280,7 @@ class Host:
         if getattr(self, "drives", None):
             self.drives.stop()
         if getattr(self, "connections", None):
-            self.connections.stop()      # closes the apps she started in the background (ADR-0019)
+            self.connections.stop()      # closes the apps she started in the background (ADR-0020)
         if getattr(self, "voice", None):
             self.voice.out.stop()
         if getattr(self, "brain", None):

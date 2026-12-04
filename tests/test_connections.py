@@ -373,7 +373,7 @@ def free_port() -> int:
 
 
 class TestBackgroundApps(unittest.TestCase):
-    """Contract 1.1 (ADR-0019): Truly starts an app hidden when she needs it and closes it when it's idle."""
+    """Contract 1.1 (ADR-0020): Truly starts an app hidden when she needs it and closes it when it's idle."""
 
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())

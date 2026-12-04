@@ -1,4 +1,4 @@
-# ADR-0019 — Background app use: start hidden, use, close when idle
+# ADR-0020 — Background app use: start hidden, use, close when idle
 
 - **Status:** Accepted
 - **Date:** 2026-12-04

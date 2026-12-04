@@ -725,7 +725,7 @@
     },
     "connection.started": {
       "x-layer": "L4",
-      "x-source": "docs/05-decisions/ADR-0019-background-app-use.md",
+      "x-source": "docs/05-decisions/ADR-0020-background-app-use.md",
       "type": "object",
       "properties": {
         "connection_id": {
@@ -773,7 +773,7 @@
     },
     "connection.stopped": {
       "x-layer": "L4",
-      "x-source": "docs/05-decisions/ADR-0019-background-app-use.md",
+      "x-source": "docs/05-decisions/ADR-0020-background-app-use.md",
       "type": "object",
       "properties": {
         "connection_id": {

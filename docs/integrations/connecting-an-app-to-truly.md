@@ -236,4 +236,4 @@ Not in this version, and possible later if your app needs it: progress updates w
 
 ---
 
-*Contract version 1.1 (`truly_connection = 1` plus optional background fields). Decided in Truly's ADR-0018 and ADR-0019. Questions go to Ian.*
+*Contract version 1.1 (`truly_connection = 1` plus optional background fields). Decided in Truly's ADR-0018 and ADR-0020. Questions go to Ian.*
