@@ -2,6 +2,18 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-04
+
+- **Truly's tools and permissions rebuilt from scratch (ADR-0017).** Ian: "completely rework the truly system from the start, delete those permissions and tools. start with file basics."
+  - **Places** replace tiers and grants: a folder or drive is look, change or off; anywhere else she asks; removing always asks. Answering "Always" now covers the folder. Ian manages places in the Tools tab (`data/places.json`). Her own folder stays look-only except `workspace/`, in code.
+  - **File basics:** `fs.list_drives`, `fs.list`, `fs.info`, `fs.read`, `fs.search`, `fs.create_file`, `fs.new_folder`, `fs.copy`, `fs.edit_file`, `fs.move`, `fs.rename`, `fs.remove_empty_folder`, `fs.recycle`, `fs.recent_changes`, `fs.undo`. Nothing replaces or deletes.
+  - **Change journal** (`data/journal.ndjson`): every change can be undone, from chat or the Tools tab.
+  - **Drive watcher:** plugging in a drive is announced; she asks before looking in it.
+  - Rebuilt on the new system (Ian's choice): reminders, the clock, opening apps (`app.open` → `pc.open`). **Removed:** `proc.run_script` and the script sandbox.
+  - Events: `policy.grant.added/revoked` → `policy.place.changed`; new `fs.drive.added`, `fs.drive.removed`, `fs.change.undone`; `tool.permission.query`, `policy.decision`, `tool.permitted` carry effects instead of tiers. `policy.toml` version 2 (Truly.exe moves an older one to `old-source/config-backups/`).
+  - Prompts: base v8, plan v3, act v2.
+- **App connections (ADR-0018).** One standard way for Ian's other programs (Spark Catcher, notes, Storm, Media Maker, Transcriber, later Manifest Studio and Cinema) to plug in: a `truly-connection.toml` per app in `connections/`, reached over loopback http or as a command, actions labelled look/make/change/remove, notices back to Truly, off until Ian turns it on. New events `connection.found|rejected|changed|status|notified`. Guide for app makers: `docs/integrations/connecting-an-app-to-truly.md`, with an example app and a test kit.
+
 ## 2026-12-02
 
 - **Jason is now Truly (she/her), and the dashboard is high contrast (ADR-0016).** Ian: "Jason is no more, Truly is our new assistant and she is great. I'm thinking something more high contrast."

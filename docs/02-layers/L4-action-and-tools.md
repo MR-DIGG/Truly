@@ -27,48 +27,46 @@ L4 is Jason's hands. It holds the registry of everything Jason *can* do on your 
 
 ## 4. Capability model
 
-Every capability is declared, not discovered. A declaration looks like:
+Every capability is declared, not discovered (connected apps declare theirs in their connection file, ADR-0018). A declaration (`l4_action/base.py` `Capability`):
 
-```yaml
-name: fs.read_file
-description: Read a text file within an allowed root.
-input_schema:  { path: string, max_bytes?: int }
-output_schema: { content: string, truncated: bool, size: int }
-tier: 1                      # see permissions-model.md
-scope_type: path             # path | app | network_host | none
-side_effects: none           # none | reversible | irreversible
-timeout_ms: 2000
-executor: inprocess
+```python
+Capability(name="fs.move", effect="change", timeout_ms=60000,
+           description="Move a file or folder. 'to' is a folder to move it into, or the full new path.",
+           args={"path": ("str", True, "full path"), "to": ("str", True, "folder, or full new path")},
+           resolve=_resolve_move,          # targets: (path, src, change), (path, dest, make)
+           handler=move, ask_words="move {path} from {path_dir} to {to_dir}")
 ```
 
-### Side-effect classes
+### Effects (ADR-0017 §2)
 
-| Class | Meaning | Default handling |
+| Effect | Meaning | Default handling (permissions-model.md v2) |
 |---|---|---|
-| `none` | Pure read. | Allowed at the capability's tier with no extra ceremony. |
-| `reversible` | Can be undone (write to a new file, move to recycle bin, start a process you can kill). | Allowed at tier; logged with an `undo_hint`. |
-| `irreversible` | Cannot be undone (delete permanently, send a message, make a purchase, run arbitrary shell). | Requires explicit per-invocation confirmation unless the scope has a standing grant at tier 3+. |
+| `look` | Reads only. | Allowed inside a look or change place. |
+| `make` | Adds something; nothing existing is touched. | Allowed inside a change place; journaled, undoable. |
+| `change` | Alters or moves something existing. | Allowed inside a change place; journaled, undoable. |
+| `remove` | Recycle Bin, or an app's delete. | Always asks. |
 
-### Initial capability catalog (Phase 2 targets)
+### Capability catalog (ADR-0017, ADR-0018)
 
-| Namespace | Capabilities | Tier | Side effects |
+| Namespace | Capability | Effect | Notes |
 |---|---|---|---|
-| `fs` | `list_dir`, `read_file`, `search` | 1 | none |
-| `fs` | `write_file` (new), `append_file`, `move_to_trash` | 2 | reversible |
-| `fs` | `delete_permanent`, `overwrite_file` | 3 | irreversible |
-| `proc` | `run_script` (allow-listed interpreters, in sandbox) | 2 | reversible* |
-| `proc` | `run_shell` (arbitrary) | 4 | irreversible |
-| `app` | `open_app`, `focus_window`, `screenshot` | 2 | reversible |
-| `app` | `send_keys`, `click` (computer use) | 3 | irreversible |
-| ~~`net`~~ | ~~`http_get`, `http_post`~~ — **removed by ADR-0009 (offline).** Re-adding requires a tier 4 policy change by Ian. | — | — |
-| `clock` | `now`, `schedule` | 0 / 2 | none / reversible |
-| `jason` | `ask_user`, `show_in_dashboard` | 0 | none |
-| `jason` | `persona.read`, `persona.propose_core` | 0 | none |
-| `jason` | `persona.edit` (living persona only, gated by L5 `PersonaGate`) | 2 | reversible (every version kept) |
-| `jason` | `voice.edit` (his own voice: reply / session / always; refused if Ian locked it or it imitates a real person; ADR-0014) | 2 | reversible (every version kept) |
-| `jason` | `persona.edit_core`, edit hard rules | 4 | Ian only |
+| `fs` | `list_drives` | look | Drives, free space, whether she may use them. |
+| `fs` | `list`, `info`, `read`, `search` | look | Text only; reads capped at 12,000 characters. |
+| `fs` | `create_file`, `new_folder`, `copy` | make | Never replace anything. |
+| `fs` | `edit_file` | change | Old version saved to `data/backups/`. |
+| `fs` | `move`, `rename` | change | Never replace anything. |
+| `fs` | `remove_empty_folder` | change | Only empty folders. |
+| `fs` | `recycle` | remove | Windows Recycle Bin; always asks. |
+| `fs` | `recent_changes`, `undo` | look / change | The change journal. |
+| `pc` | `open` | look | A file or folder (look on it), or an app by name (apps list). Never programs or scripts. |
+| `clock` | `now`, `set_reminder`, `list_reminders`, `cancel_reminder` | look / make / change | Her own data: no target. |
+| `jason` | `persona.edit` | change | Living persona only, gated by L5 `PersonaGate` (ADR-0007). Internal. |
+| `jason` | `voice.edit` | change | Her own voice, refused if Ian locked it (ADR-0014). Internal. |
+| `<app id>` | `<action>` | as declared | A connected app's action, when Ian has turned the app on (ADR-0018). |
+| ~~`proc`~~ | ~~`run_script`~~ | — | **Removed by ADR-0017.** |
+| ~~`net`~~ | ~~`http_get`, `http_post`~~ | — | **Removed by ADR-0009 (offline).** |
 
-\* `run_script` is "reversible" only because it runs in a sandbox with a scratch workspace; its effects on the real filesystem are gated by `fs` permissions.
+Not yet: computer use (`send_keys`, `click`, `screenshot`), reading Word and PDF files.
 
 ## 5. Internal components
 
@@ -77,7 +75,7 @@ executor: inprocess
 | `CapabilityRegistry` | Loads declarations; exposes the catalog to L3 (for prompting) and L6 (for display). |
 | `Validator` | Schema-checks args; rejects before anything runs. |
 | `PermissionGate` | Builds a `PermissionQuery` from the request + capability; calls L7; caches standing grants for the session. |
-| `Executors` | `InProcessExecutor` (safe reads), `SubprocessExecutor` (scripts, with resource limits), `SandboxExecutor` (**[TBD]** container/VM/jail — see open questions), `RemoteExecutor` (HTTP APIs). |
+| `Executors` | In-process thread with a hard timeout (files, clock), `os` (opening things), `http` and `command` (connected apps on this PC, ADR-0018). |
 | `ResultNormalizer` | Turns raw executor output into `ToolResult`, generates the human `summary` (template-based, not a model call), stores large outputs as artifacts. |
 | `Auditor` | Writes the immutable invocation record (who/what/when/scope/decision/outcome). |
 
@@ -96,7 +94,12 @@ tool.completed        { tool_request_id, ok, duration_ms, output_summary, artifa
 tool.failed           { tool_request_id, error_class, message, retryable }
 tool.timeout          { tool_request_id, after_ms }
 tool.audit            { tool_request_id, record_hash }         (always; immutable)
+fs.drive.added        { drive, label, kind }                   (ADR-0017 §4)
+fs.drive.removed      { drive }
+fs.change.undone      { change_id, actor }
+connection.found | rejected | changed | status | notified    (ADR-0018)
 ```
+`tool.permission.query` carries `{ effect, scope, targets[] }` and `tool.permitted.grant_type` is `place | built_in | connection | once | always` (ADR-0017).
 
 ## 7. Failure modes and degradation
 
@@ -114,7 +117,7 @@ L4 overhead (validate + permission check with cached grant + normalize) target *
 
 ## 9. Open questions
 
-- ~~Sandbox technology on Windows~~ **Resolved by ADR-0011 §4:** restricted subprocess. Portable Python in isolated mode, an audit hook installed before the script runs (writes only to its scratch folder, reads only allowed folders, no network, no processes, no ctypes), and a Job Object (one process, capped memory, killed when the run ends). Windows Sandbox and WSL were rejected because they need system-wide installs (ADR-0009).
+- ~~Sandbox technology on Windows~~ **Resolved by ADR-0011 §4, then removed with the sandbox by ADR-0017:** restricted subprocess. Portable Python in isolated mode, an audit hook installed before the script runs (writes only to its scratch folder, reads only allowed folders, no network, no processes, no ctypes), and a Job Object (one process, capped memory, killed when the run ends). Windows Sandbox and WSL were rejected because they need system-wide installs (ADR-0009).
 - **[TBD]** Computer-use capabilities (`send_keys`, `click`) — build on a vision model loop inside L4, or expose them to L3 as primitive steps? Lean: L4 owns a small "UI agent" sub-loop so L3's trace stays readable.
 - ~~Whether `ToolResult.summary` should ever be model-generated~~ **Resolved (ADR-0011):** no. Summaries and permission questions are templates.
 - **[RISK]** Capability sprawl. Mitigation: every capability must be in the catalog table in this doc before it's implemented.

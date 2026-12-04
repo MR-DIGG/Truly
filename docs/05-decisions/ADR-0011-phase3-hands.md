@@ -1,6 +1,6 @@
 # ADR-0011 — Phase 3 hands: tool calling, scopes, sandbox, reminders
 
-- **Status:** Accepted
+- **Status:** Accepted; §2, §3, §4 and §6 superseded by ADR-0017 (2026-12-04)
 - **Date:** 2026-10-21
 - **Deciders:** Claude as project director (Ian can veto any line)
 - **Affects:** L3 (ACT loop), L4 (catalog, executors), L7 (grants, scopes), channel API, dashboard. Resolves the L4 sandbox open question for Phase 3.
