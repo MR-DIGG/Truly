@@ -3,6 +3,7 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-04
+- **Background app use (ADR-0019, connection contract 1.1).** Ian: "use features of apps without fully opening the app… and even close it when done." `[reach] start` lets Truly start an app hidden (`--truly-background`, tray icon only) when she needs it, and ask it to quit (`POST /truly/v1/quit`) after `close_after_idle_s`. She only closes apps she started and never kills one. New events `connection.started`, `connection.stopped`; status `asleep`. Guide updated to 1.1 with a command worksheet for app makers.
 
 - **Truly's tools and permissions rebuilt from scratch (ADR-0017).** Ian: "completely rework the truly system from the start, delete those permissions and tools. start with file basics."
   - **Places** replace tiers and grants: a folder or drive is look, change or off; anywhere else she asks; removing always asks. Answering "Always" now covers the folder. Ian manages places in the Tools tab (`data/places.json`). Her own folder stays look-only except `workspace/`, in code.

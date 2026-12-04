@@ -1,6 +1,6 @@
 # ADR-0018 — App connections: one standard way for Ian's other programs to plug in
 
-- **Status:** Accepted
+- **Status:** Accepted; extended (not replaced) by ADR-0019 (background use, contract 1.1)
 - **Date:** 2026-12-04
 - **Deciders:** Claude as project director; Ian asked for the infrastructure
 - **Affects:** L4 (dynamic capabilities, executors), L7 (permission for app actions), L3 (catalog, router), channel API, dashboard, events. Builds on ADR-0009 (offline), ADR-0013 §1 (local guard), ADR-0017 (effects).
