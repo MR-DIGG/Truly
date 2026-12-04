@@ -25,6 +25,14 @@ LAYER_OF: dict[str, str] = {
     'brain.step.tool_result': 'L3',
     'brain.waiting_for_user': 'L3',
     'clock.reminder.fired': 'L4',
+    'connection.changed': 'L4',
+    'connection.found': 'L4',
+    'connection.notified': 'L4',
+    'connection.rejected': 'L4',
+    'connection.status': 'L4',
+    'fs.change.undone': 'L4',
+    'fs.drive.added': 'L4',
+    'fs.drive.removed': 'L4',
     'memory.correct': 'L2',
     'memory.extract.completed': 'L2',
     'memory.extract.started': 'L2',
@@ -70,11 +78,10 @@ LAYER_OF: dict[str, str] = {
     'policy.budget.warning': 'L7',
     'policy.changed': 'L7',
     'policy.decision': 'L7',
-    'policy.grant.added': 'L7',
-    'policy.grant.revoked': 'L7',
     'policy.kill.cleared': 'L7',
     'policy.kill.triggered': 'L7',
     'policy.loaded': 'L7',
+    'policy.place.changed': 'L7',
     'runtime.boot.completed': 'L0',
     'runtime.boot.started': 'L0',
     'runtime.component.healthy': 'L0',
@@ -138,6 +145,14 @@ PAYLOAD_SPECS: dict[str, tuple[tuple[str, ...], dict[str, dict]]] = {
     'brain.step.tool_result': (('ok', 'request_id', 'step_id', 'summary', 'tool_request_id'), {"ok": {"type": "boolean"}, "request_id": {}, "step_id": {}, "summary": {}, "tool_request_id": {}}),
     'brain.waiting_for_user': (('question', 'request_id'), {"question": {}, "request_id": {}}),
     'clock.reminder.fired': (('due_at', 'missed', 'reminder_id', 'text'), {"due_at": {}, "missed": {}, "reminder_id": {}, "text": {}}),
+    'connection.changed': (('actor', 'connection_id', 'state'), {"action": {}, "actor": {}, "connection_id": {"type": "string"}, "rule": {}, "state": {"enum": ["on", "off", "gone"]}, "summary": {"maxLength": 140, "type": "string"}}),
+    'connection.found': (('connection_id', 'name', 'state'), {"actions": {"type": "integer"}, "connection_id": {"type": "string"}, "name": {}, "state": {"enum": ["new", "changed"]}, "summary": {"maxLength": 140, "type": "string"}}),
+    'connection.notified': (('connection_id', 'message', 'name'), {"connection_id": {"type": "string"}, "message": {"maxLength": 500, "type": "string"}, "name": {"type": "string"}, "summary": {"maxLength": 140, "type": "string"}}),
+    'connection.rejected': (('folder', 'reason'), {"folder": {"type": "string"}, "reason": {"type": "string"}, "summary": {"maxLength": 140, "type": "string"}}),
+    'connection.status': (('connection_id', 'status'), {"connection_id": {"type": "string"}, "note": {}, "status": {"enum": ["up", "down"]}, "summary": {"maxLength": 140, "type": "string"}}),
+    'fs.change.undone': (('actor', 'change_id'), {"actor": {}, "change_id": {"type": "string"}, "summary": {"maxLength": 140, "type": "string"}}),
+    'fs.drive.added': (('drive', 'kind', 'label'), {"drive": {"type": "string"}, "kind": {}, "label": {}, "summary": {"maxLength": 140, "type": "string"}}),
+    'fs.drive.removed': (('drive',), {"drive": {"type": "string"}, "label": {}, "summary": {"maxLength": 140, "type": "string"}}),
     'memory.correct': (('actor', 'item_id', 'new_hash', 'old_hash'), {"actor": {}, "item_id": {}, "new_hash": {}, "old_hash": {}}),
     'memory.extract.completed': (('facts_queued', 'facts_written', 'record_id', 'summary'), {"facts_queued": {"type": "number"}, "facts_written": {"type": "number"}, "record_id": {}, "summary": {"maxLength": 140, "type": "string"}}),
     'memory.extract.started': (('record_id',), {"record_id": {}}),
@@ -182,12 +197,11 @@ PAYLOAD_SPECS: dict[str, tuple[tuple[str, ...], dict[str, dict]]] = {
     'policy.budget.exhausted': (('limit', 'meter', 'used'), {"limit": {"type": "number"}, "meter": {}, "used": {"type": "number"}}),
     'policy.budget.warning': (('limit', 'meter', 'pct', 'used'), {"limit": {"type": "number"}, "meter": {}, "pct": {"type": "number"}, "used": {"type": "number"}}),
     'policy.changed': (('actor', 'diff_summary', 'hash', 'version'), {"actor": {}, "diff_summary": {}, "hash": {}, "version": {}}),
-    'policy.decision': (('decision', 'reason', 'tier_granted', 'tier_required', 'tool_request_id'), {"decision": {"enum": ["allow", "deny", "ask"]}, "reason": {}, "tier_granted": {}, "tier_required": {}, "tool_request_id": {}}),
-    'policy.grant.added': (('actor', 'capability', 'grant_type', 'scope'), {"actor": {}, "capability": {}, "grant_type": {}, "scope": {}}),
-    'policy.grant.revoked': (('actor', 'capability', 'scope'), {"actor": {}, "capability": {}, "scope": {}}),
+    'policy.decision': (('decision', 'reason', 'rule', 'tool_request_id'), {"decision": {"enum": ["allow", "deny", "ask"]}, "effect": {}, "reason": {}, "rule": {}, "tool_request_id": {}}),
     'policy.kill.cleared': (('actor',), {"actor": {}}),
     'policy.kill.triggered': (('actor', 'by'), {"actor": {}, "by": {"enum": ["hotkey", "dashboard", "sentinel"]}}),
     'policy.loaded': (('hash', 'version'), {"hash": {}, "version": {}}),
+    'policy.place.changed': (('actor', 'level', 'place'), {"actor": {}, "level": {"type": "string"}, "place": {"type": "string"}, "summary": {"maxLength": 140, "type": "string"}}),
     'runtime.boot.completed': (('components', 'duration_ms', 'summary'), {"components": {"type": "array"}, "duration_ms": {"type": "number"}, "summary": {"maxLength": 140, "type": "string"}}),
     'runtime.boot.started': ((), {}),
     'runtime.component.healthy': (('component',), {"component": {}}),
@@ -207,8 +221,8 @@ PAYLOAD_SPECS: dict[str, tuple[tuple[str, ...], dict[str, dict]]] = {
     'tool.confirm.needed': (('prompt', 'tool_request_id'), {"prompt": {}, "tool_request_id": {}}),
     'tool.denied': (('decided_by', 'reason', 'tool_request_id'), {"decided_by": {}, "reason": {}, "tool_request_id": {}}),
     'tool.failed': (('error_class', 'message', 'retryable', 'tool_request_id'), {"error_class": {}, "message": {}, "retryable": {"type": "boolean"}, "tool_request_id": {}}),
-    'tool.permission.query': (('scope', 'side_effects', 'tier_required', 'tool_request_id'), {"scope": {}, "side_effects": {}, "tier_required": {}, "tool_request_id": {}}),
-    'tool.permitted': (('decided_by', 'grant_type', 'tool_request_id'), {"decided_by": {"enum": ["policy", "user"]}, "grant_type": {"enum": ["standing", "session", "once"]}, "tool_request_id": {}}),
+    'tool.permission.query': (('effect', 'scope', 'tool_request_id'), {"effect": {"enum": ["look", "make", "change", "remove"]}, "scope": {}, "targets": {"type": "array"}, "tool_request_id": {}}),
+    'tool.permitted': (('decided_by', 'grant_type', 'tool_request_id'), {"decided_by": {"enum": ["policy", "user"]}, "grant_type": {"enum": ["place", "built_in", "connection", "once", "always"]}, "tool_request_id": {}}),
     'tool.progress': (('note', 'tool_request_id'), {"note": {}, "pct": {"type": "number"}, "tool_request_id": {}}),
     'tool.requested': (('args_hash', 'capability', 'dry_run', 'request_id', 'scope', 'step_id', 'tool_request_id'), {"args_hash": {}, "capability": {}, "dry_run": {"type": "boolean"}, "request_id": {}, "scope": {}, "step_id": {}, "tool_request_id": {}}),
     'tool.started': (('executor', 'timeout_ms', 'tool_request_id'), {"executor": {}, "timeout_ms": {"type": "number"}, "tool_request_id": {}}),
@@ -229,7 +243,7 @@ PAYLOAD_SPECS: dict[str, tuple[tuple[str, ...], dict[str, dict]]] = {
     'voice.shaping.started': (('channel', 'input_chars', 'request_class', 'request_id'), {"channel": {}, "input_chars": {"type": "number"}, "request_class": {}, "request_id": {}}),
 }
 
-ENVELOPE_SPEC: dict = {"properties": {"artifacts": {"items": {"properties": {"bytes": {"type": "integer"}, "hash": {"type": "string"}, "kind": {"type": "string"}}, "required": ["kind", "hash", "bytes"], "type": "object"}, "type": "array"}, "id": {"description": "ULID", "type": "string"}, "layer": {"enum": ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"]}, "level": {"enum": ["debug", "info", "warn", "error"]}, "parent_span_id": {"type": ["string", "null"]}, "payload": {"type": "object"}, "request_id": {"type": ["string", "null"]}, "schema_version": {"const": 1, "type": "integer"}, "seq": {"minimum": 0, "type": "integer"}, "span_id": {"type": ["string", "null"]}, "thread_id": {"type": ["string", "null"]}, "ts": {"format": "date-time", "type": "string"}, "type": {"enum": ["brain.cancelled", "brain.commit", "brain.critique.completed", "brain.draft.created", "brain.error", "brain.plan.created", "brain.plan.revised", "brain.request.accepted", "brain.resumed", "brain.route.decided", "brain.route.escalated", "brain.step.completed", "brain.step.model_call", "brain.step.started", "brain.step.tool_requested", "brain.step.tool_result", "brain.waiting_for_user", "clock.reminder.fired", "memory.correct", "memory.extract.completed", "memory.extract.started", "memory.forget", "memory.recall.completed", "memory.recall.started", "memory.store.hit", "memory.store.miss", "memory.write.episodic", "observe.artifact.stored", "observe.control.issued", "observe.data.usage", "observe.ingest.lag", "observe.redaction.applied", "observe.retention.pruned", "observe.trace.closed", "observe.trace.opened", "percept.bargein", "percept.coalesced", "percept.normalized", "percept.received", "percept.rejected", "percept.transcript.final", "percept.transcript.partial", "percept.turn.ended", "persona.core.proposed", "persona.drift.alarm", "persona.edit.applied", "persona.edit.checked", "persona.edit.proposed", "persona.edit.rejected", "persona.pinned", "persona.reflection.completed", "persona.reflection.started", "persona.reverted", "persona.voice.changed", "persona.voice.chosen", "persona.voice.locked", "persona.voice.rejected", "persona.voice.reverted", "policy.audit.appended", "policy.budget.exhausted", "policy.budget.warning", "policy.changed", "policy.decision", "policy.grant.added", "policy.grant.revoked", "policy.kill.cleared", "policy.kill.triggered", "policy.loaded", "runtime.boot.completed", "runtime.boot.started", "runtime.component.healthy", "runtime.component.unhealthy", "runtime.config.loaded", "runtime.disk.low", "runtime.egress.blocked", "runtime.eventlog.rotated", "runtime.hardware.profiled", "runtime.model.loaded", "runtime.model.restarted", "runtime.model.unhealthy", "runtime.shutdown.completed", "runtime.shutdown.started", "tool.audit", "tool.completed", "tool.confirm.needed", "tool.denied", "tool.failed", "tool.permission.query", "tool.permitted", "tool.progress", "tool.requested", "tool.started", "tool.timeout", "tool.validated", "voice.backchannel", "voice.bargein", "voice.delivered", "voice.direction.created", "voice.engine.chunk", "voice.engine.completed", "voice.engine.fallback", "voice.engine.started", "voice.first_words", "voice.restyle.applied", "voice.shaping.completed", "voice.shaping.conflict", "voice.shaping.started"], "type": "string"}}, "required": ["id", "ts", "type", "layer", "seq", "payload", "level"], "type": "object"}
+ENVELOPE_SPEC: dict = {"properties": {"artifacts": {"items": {"properties": {"bytes": {"type": "integer"}, "hash": {"type": "string"}, "kind": {"type": "string"}}, "required": ["kind", "hash", "bytes"], "type": "object"}, "type": "array"}, "id": {"description": "ULID", "type": "string"}, "layer": {"enum": ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"]}, "level": {"enum": ["debug", "info", "warn", "error"]}, "parent_span_id": {"type": ["string", "null"]}, "payload": {"type": "object"}, "request_id": {"type": ["string", "null"]}, "schema_version": {"const": 1, "type": "integer"}, "seq": {"minimum": 0, "type": "integer"}, "span_id": {"type": ["string", "null"]}, "thread_id": {"type": ["string", "null"]}, "ts": {"format": "date-time", "type": "string"}, "type": {"enum": ["brain.cancelled", "brain.commit", "brain.critique.completed", "brain.draft.created", "brain.error", "brain.plan.created", "brain.plan.revised", "brain.request.accepted", "brain.resumed", "brain.route.decided", "brain.route.escalated", "brain.step.completed", "brain.step.model_call", "brain.step.started", "brain.step.tool_requested", "brain.step.tool_result", "brain.waiting_for_user", "clock.reminder.fired", "connection.changed", "connection.found", "connection.notified", "connection.rejected", "connection.status", "fs.change.undone", "fs.drive.added", "fs.drive.removed", "memory.correct", "memory.extract.completed", "memory.extract.started", "memory.forget", "memory.recall.completed", "memory.recall.started", "memory.store.hit", "memory.store.miss", "memory.write.episodic", "observe.artifact.stored", "observe.control.issued", "observe.data.usage", "observe.ingest.lag", "observe.redaction.applied", "observe.retention.pruned", "observe.trace.closed", "observe.trace.opened", "percept.bargein", "percept.coalesced", "percept.normalized", "percept.received", "percept.rejected", "percept.transcript.final", "percept.transcript.partial", "percept.turn.ended", "persona.core.proposed", "persona.drift.alarm", "persona.edit.applied", "persona.edit.checked", "persona.edit.proposed", "persona.edit.rejected", "persona.pinned", "persona.reflection.completed", "persona.reflection.started", "persona.reverted", "persona.voice.changed", "persona.voice.chosen", "persona.voice.locked", "persona.voice.rejected", "persona.voice.reverted", "policy.audit.appended", "policy.budget.exhausted", "policy.budget.warning", "policy.changed", "policy.decision", "policy.kill.cleared", "policy.kill.triggered", "policy.loaded", "policy.place.changed", "runtime.boot.completed", "runtime.boot.started", "runtime.component.healthy", "runtime.component.unhealthy", "runtime.config.loaded", "runtime.disk.low", "runtime.egress.blocked", "runtime.eventlog.rotated", "runtime.hardware.profiled", "runtime.model.loaded", "runtime.model.restarted", "runtime.model.unhealthy", "runtime.shutdown.completed", "runtime.shutdown.started", "tool.audit", "tool.completed", "tool.confirm.needed", "tool.denied", "tool.failed", "tool.permission.query", "tool.permitted", "tool.progress", "tool.requested", "tool.started", "tool.timeout", "tool.validated", "voice.backchannel", "voice.bargein", "voice.delivered", "voice.direction.created", "voice.engine.chunk", "voice.engine.completed", "voice.engine.fallback", "voice.engine.started", "voice.first_words", "voice.restyle.applied", "voice.shaping.completed", "voice.shaping.conflict", "voice.shaping.started"], "type": "string"}}, "required": ["id", "ts", "type", "layer", "seq", "payload", "level"], "type": "object"}
 
 BrainCancelledPayload = TypedDict('BrainCancelledPayload', {'request_id': Any, 'by': Literal['user', 'policy', 'timeout'], 'at_stage': Any}, total=False)  # brain.cancelled (L3)
 BrainCommitPayload = TypedDict('BrainCommitPayload', {'request_id': Any, 'response_hash': Any, 'salience': Any, 'total_duration_ms': float, 'total_tokens': float, 'path': Any}, total=False)  # brain.commit (L3)
@@ -249,6 +263,14 @@ BrainStepToolRequestedPayload = TypedDict('BrainStepToolRequestedPayload', {'req
 BrainStepToolResultPayload = TypedDict('BrainStepToolResultPayload', {'request_id': Any, 'step_id': Any, 'tool_request_id': Any, 'ok': bool, 'summary': Any}, total=False)  # brain.step.tool_result (L3)
 BrainWaitingForUserPayload = TypedDict('BrainWaitingForUserPayload', {'request_id': Any, 'question': Any}, total=False)  # brain.waiting_for_user (L3)
 ClockReminderFiredPayload = TypedDict('ClockReminderFiredPayload', {'reminder_id': Any, 'text': Any, 'due_at': Any, 'missed': Any}, total=False)  # clock.reminder.fired (L4)
+ConnectionChangedPayload = TypedDict('ConnectionChangedPayload', {'connection_id': str, 'state': Literal['on', 'off', 'gone'], 'actor': Any, 'action': Any, 'rule': Any, 'summary': str}, total=False)  # connection.changed (L4)
+ConnectionFoundPayload = TypedDict('ConnectionFoundPayload', {'connection_id': str, 'name': Any, 'state': Literal['new', 'changed'], 'actions': int, 'summary': str}, total=False)  # connection.found (L4)
+ConnectionNotifiedPayload = TypedDict('ConnectionNotifiedPayload', {'connection_id': str, 'name': str, 'message': str, 'summary': str}, total=False)  # connection.notified (L4)
+ConnectionRejectedPayload = TypedDict('ConnectionRejectedPayload', {'folder': str, 'reason': str, 'summary': str}, total=False)  # connection.rejected (L4)
+ConnectionStatusPayload = TypedDict('ConnectionStatusPayload', {'connection_id': str, 'status': Literal['up', 'down'], 'note': Any, 'summary': str}, total=False)  # connection.status (L4)
+FsChangeUndonePayload = TypedDict('FsChangeUndonePayload', {'change_id': str, 'actor': Any, 'summary': str}, total=False)  # fs.change.undone (L4)
+FsDriveAddedPayload = TypedDict('FsDriveAddedPayload', {'drive': str, 'label': Any, 'kind': Any, 'summary': str}, total=False)  # fs.drive.added (L4)
+FsDriveRemovedPayload = TypedDict('FsDriveRemovedPayload', {'drive': str, 'label': Any, 'summary': str}, total=False)  # fs.drive.removed (L4)
 MemoryCorrectPayload = TypedDict('MemoryCorrectPayload', {'item_id': Any, 'old_hash': Any, 'new_hash': Any, 'actor': Any}, total=False)  # memory.correct (L2)
 MemoryExtractCompletedPayload = TypedDict('MemoryExtractCompletedPayload', {'record_id': Any, 'facts_written': float, 'facts_queued': float, 'summary': str}, total=False)  # memory.extract.completed (L2)
 MemoryExtractStartedPayload = TypedDict('MemoryExtractStartedPayload', {'record_id': Any}, total=False)  # memory.extract.started (L2)
@@ -293,12 +315,11 @@ PolicyAuditAppendedPayload = TypedDict('PolicyAuditAppendedPayload', {'record_ha
 PolicyBudgetExhaustedPayload = TypedDict('PolicyBudgetExhaustedPayload', {'meter': Any, 'used': float, 'limit': float}, total=False)  # policy.budget.exhausted (L7)
 PolicyBudgetWarningPayload = TypedDict('PolicyBudgetWarningPayload', {'meter': Any, 'used': float, 'limit': float, 'pct': float}, total=False)  # policy.budget.warning (L7)
 PolicyChangedPayload = TypedDict('PolicyChangedPayload', {'version': Any, 'hash': Any, 'actor': Any, 'diff_summary': Any}, total=False)  # policy.changed (L7)
-PolicyDecisionPayload = TypedDict('PolicyDecisionPayload', {'tool_request_id': Any, 'decision': Literal['allow', 'deny', 'ask'], 'reason': Any, 'tier_required': Any, 'tier_granted': Any}, total=False)  # policy.decision (L7)
-PolicyGrantAddedPayload = TypedDict('PolicyGrantAddedPayload', {'capability': Any, 'scope': Any, 'grant_type': Any, 'actor': Any}, total=False)  # policy.grant.added (L7)
-PolicyGrantRevokedPayload = TypedDict('PolicyGrantRevokedPayload', {'capability': Any, 'scope': Any, 'actor': Any}, total=False)  # policy.grant.revoked (L7)
+PolicyDecisionPayload = TypedDict('PolicyDecisionPayload', {'tool_request_id': Any, 'decision': Literal['allow', 'deny', 'ask'], 'reason': Any, 'rule': Any, 'effect': Any}, total=False)  # policy.decision (L7)
 PolicyKillClearedPayload = TypedDict('PolicyKillClearedPayload', {'actor': Any}, total=False)  # policy.kill.cleared (L7)
 PolicyKillTriggeredPayload = TypedDict('PolicyKillTriggeredPayload', {'by': Literal['hotkey', 'dashboard', 'sentinel'], 'actor': Any}, total=False)  # policy.kill.triggered (L7)
 PolicyLoadedPayload = TypedDict('PolicyLoadedPayload', {'version': Any, 'hash': Any}, total=False)  # policy.loaded (L7)
+PolicyPlaceChangedPayload = TypedDict('PolicyPlaceChangedPayload', {'place': str, 'level': str, 'actor': Any, 'summary': str}, total=False)  # policy.place.changed (L7)
 RuntimeBootCompletedPayload = TypedDict('RuntimeBootCompletedPayload', {'components': list, 'duration_ms': float, 'summary': str}, total=False)  # runtime.boot.completed (L0)
 RuntimeBootStartedPayload = TypedDict('RuntimeBootStartedPayload', {}, total=False)  # runtime.boot.started (L0)
 RuntimeComponentHealthyPayload = TypedDict('RuntimeComponentHealthyPayload', {'component': Any}, total=False)  # runtime.component.healthy (L0)
@@ -318,8 +339,8 @@ ToolCompletedPayload = TypedDict('ToolCompletedPayload', {'tool_request_id': Any
 ToolConfirmNeededPayload = TypedDict('ToolConfirmNeededPayload', {'tool_request_id': Any, 'prompt': Any}, total=False)  # tool.confirm.needed (L4)
 ToolDeniedPayload = TypedDict('ToolDeniedPayload', {'tool_request_id': Any, 'reason': Any, 'decided_by': Any}, total=False)  # tool.denied (L4)
 ToolFailedPayload = TypedDict('ToolFailedPayload', {'tool_request_id': Any, 'error_class': Any, 'message': Any, 'retryable': bool}, total=False)  # tool.failed (L4)
-ToolPermissionQueryPayload = TypedDict('ToolPermissionQueryPayload', {'tool_request_id': Any, 'tier_required': Any, 'scope': Any, 'side_effects': Any}, total=False)  # tool.permission.query (L4)
-ToolPermittedPayload = TypedDict('ToolPermittedPayload', {'tool_request_id': Any, 'grant_type': Literal['standing', 'session', 'once'], 'decided_by': Literal['policy', 'user']}, total=False)  # tool.permitted (L4)
+ToolPermissionQueryPayload = TypedDict('ToolPermissionQueryPayload', {'tool_request_id': Any, 'effect': Literal['look', 'make', 'change', 'remove'], 'scope': Any, 'targets': list}, total=False)  # tool.permission.query (L4)
+ToolPermittedPayload = TypedDict('ToolPermittedPayload', {'tool_request_id': Any, 'grant_type': Literal['place', 'built_in', 'connection', 'once', 'always'], 'decided_by': Literal['policy', 'user']}, total=False)  # tool.permitted (L4)
 ToolProgressPayload = TypedDict('ToolProgressPayload', {'tool_request_id': Any, 'pct': float, 'note': Any}, total=False)  # tool.progress (L4)
 ToolRequestedPayload = TypedDict('ToolRequestedPayload', {'request_id': Any, 'step_id': Any, 'tool_request_id': Any, 'capability': Any, 'scope': Any, 'args_hash': Any, 'dry_run': bool}, total=False)  # tool.requested (L4)
 ToolStartedPayload = TypedDict('ToolStartedPayload', {'tool_request_id': Any, 'executor': Any, 'timeout_ms': float}, total=False)  # tool.started (L4)
