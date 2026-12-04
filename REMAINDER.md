@@ -1,5 +1,7 @@
 # Remainder — where Jason stands
 
+*Updated 2026-12-04.* **Truly's tools were rebuilt from scratch (ADR-0017) and other apps can now plug in (ADR-0018).** She can move, rename, copy, make folders, tidy empty folders, notice new drives and undo any change she made. Permissions are now folders you set to Look, Look and change, or Off. Reminders and opening apps were rebuilt; the script sandbox is gone. Next: connect the first app (Spark Catcher or Transcriber) once its makers follow the guide.
+
 *Updated 2026-10-22, late.* **Jason now owns his voice (ADR-0014).**
 - **He changes it himself.** Ask "can you talk with a British accent?", "go deeper", or "whisper this one". He switches mid-reply and keeps talking in the new voice. Permanent changes are saved and listed in the Voice tab, where you can revert any of them.
 - **He acts, a little.** He can mark how a line should land (dry, warm, quieter) and drop in a real laugh or sigh. You never see the marks; the voice performs them.
@@ -25,28 +27,28 @@ Earlier the same day:
 
 Tell me which voices you like and which you don't. Taste is your call, and I'll tune the presets and his default to it.
 
-## What he's allowed to touch
+## What she's allowed to touch (ADR-0017, 2026-12-04)
 
 | Where | Without asking | Asks first | Never |
 |---|---|---|---|
-| Documents, Desktop, Downloads, Pictures, Videos, Music | read, list, search, create new files, bin a file, open | overwrite a file (old version backed up), bin a folder | bin the folder itself (e.g. all of Documents) |
-| Anywhere else on the PC | | everything | |
-| The Jason folder | read | | change anything, except `workspace/` |
+| Documents, Desktop, Downloads, Pictures, Videos, Music (and any folder you set to "Look and change") | look, read, search, make files and folders, edit (old version kept), copy, move, rename, tidy empty folders, open | the Recycle Bin | move, rename or bin the main folder itself |
+| Truly's own folder (and any folder you set to "Look") | look, read, search | changes (except her `workspace/`, which is hers) | changing her own code, settings or permissions |
+| A folder you set to "Off" | | | anything |
+| Anywhere else, and new drives | | everything; "Always" adds the folder | |
 | `.ssh`, `AppData`, key files, `.env` | | | anything, even reading |
-| Apps | notepad, calculator, Explorer, Paint, Settings, Task Manager | any other app | programs and scripts by double-click |
+| Apps by name | notepad, calculator, Explorer, Paint, Settings, Task Manager, plus any you add | any other app | programs and scripts by double-click |
+| Connected apps (when you turn one on) | looking things up, adding things | changing things, until you say "Always" | |
 
-Scripts run in a sandbox:
-- They can read the allowed folders and write only to their own folder in `workspace/scripts/`.
-- No internet, and no starting other programs.
-- 20 seconds by default.
+Every change she makes is in "Her changes" in the Tools tab with an Undo button. Nothing she does deletes a file.
 
 ## Built
 
 | Piece | What it does |
 |---|---|
 | Voice (L1/L5, Phase 4a/4b) | Push-to-talk or hands-free, streaming transcription, interrupt him by talking. He changes his own voice from casting notes and directs his delivery (tone, laughs, sighs); CPU voices (Supertonic, Kokoro), optional GPU voice designer (Qwen3-TTS). |
-| Tools (L4, Phase 3) | Files, apps, reminders, sandboxed scripts. Every action goes through a permission decision and a tamper-evident audit record, and shows on the step diagram. |
-| Permissions (L7, Phase 3) | Allowed folders, deny list, read-only own folder; your answers become grants you can revoke in the Tools tab. |
+| Tools (L4, rebuilt by ADR-0017) | Files and folders (look, read, search, make, edit, copy, move, rename, tidy empty folders, Recycle Bin, undo), drives, opening files and apps, reminders. Every action goes through a permission decision and a tamper-evident audit record, and shows on the step diagram. |
+| Permissions (L7, ADR-0017) | Places (look / change / off) that you manage in the Tools tab; "Always" adds a folder; removing always asks; her own folder is look-only. |
+| App connections (ADR-0018) | Your other programs plug in with one file each; off until you turn them on. Guide for their makers: `docs/integrations/connecting-an-app-to-truly.md`. |
 | Model runtime (L0) | Starts and watches the local model servers, restarts them if they die, streams answers. Thinking text never reaches you. |
 | Perception (L1) | Cleans up what you type and tags it with cheap hints for the router. |
 | Memory (L2) | Keeps the conversation, and recalls earlier exchanges by keyword. |

@@ -1,90 +1,60 @@
-# Permissions Model
+# Permissions Model (v2, ADR-0017)
 
-How Jason gets access to things on your computer, and how that access stays bounded. Owned by L7 (policy), enforced by L4 (execution), displayed by L6.
+How Truly gets access to things on Ian's PC, and how that access stays bounded. Owned by L7 (policy and places), enforced by L4 (every action), shown by L6 (the Tools tab). Version 1 (tiers and exact grants, ADR-0011) was replaced on 2026-12-04.
 
 ## 1. Vocabulary
 
-- **Capability** — a named thing Jason can do (`fs.read_file`). Declared in L4's registry.
-- **Scope** — the resource boundary a capability acts within: a path glob, an app name, a network host, or none.
-- **Tier** — a 0–4 level of trust a capability requires. Higher tier = more potential for harm.
-- **Grant** — permission for (capability, scope) at some tier, with a lifetime: `once`, `session`, or `standing`.
-- **Side-effect class** — `none` / `reversible` / `irreversible`, declared per capability (see L4).
-- **Decision** — `allow`, `deny`, or `ask` (surface a confirmation to the user).
+- **Capability**: a named thing Truly can do (`fs.move`), declared in L4's catalog, or an action of a connected app (`spark_catcher.capture_idea`, ADR-0018).
+- **Effect**: what an action does to its target: `look`, `make` (adds, touches nothing existing), `change` (alters or moves something existing; undoable), `remove` (the Recycle Bin, or an app's delete).
+- **Target**: what the permission check looks at: a path, an app name, or a connected-app action. A move has two targets (its source for `change`, its destination for `make`).
+- **Place**: a folder or drive with a level: `look`, `change` or `off`. Covers itself and everything inside. The most specific place decides.
+- **Decision**: `allow`, `deny` or `ask`.
 
-## 2. Tiers
+## 2. What's allowed without asking
 
-| Tier | Name | What it covers | Default behavior |
+| Where | Look | Make / change | Remove |
 |---|---|---|---|
-| **0** | Inert | No external effect: ask the user a question, show something in the dashboard, read the clock. | Always allowed. |
-| **1** | Observe | Read-only access inside allowed scopes: list/read files, HTTP GET to allow-listed hosts, screenshot. | Allowed within scope; no prompt. |
-| **2** | Act-reversible | Create new files, append, move to trash, open an app, run an allow-listed script in a sandbox, schedule a reminder. | Allowed within scope by default (`tiers.default_max: 2`); each use audited; `undo_hint` recorded. |
-| **3** | Act-irreversible | Overwrite/delete permanently, send keystrokes/clicks to apps, HTTP POST, send a message/email. | **Ask** every time unless a standing grant exists for that exact (capability, scope). |
-| **4** | Unrestricted | Arbitrary shell, modify Jason's own policy or code, access outside all scopes. | **Ask** every time; standing grants not allowed; each use produces a prominent audit entry. |
-
-**Decision (2026-10-21):** tier 2 is the default ceiling for no-prompt actions (`tiers.default_max: 2`), *within allow-listed scopes only*. Rationale: the allow-list is the real safety boundary; prompting for every new file inside a folder you've already opened to Jason trains reflexive approval. The first week of L6 data on `tool.confirm.needed` frequency decides whether this holds.
-
-A capability's declared tier is a floor. Policy can raise it for a scope (e.g. `fs.read_file` is tier 1, but reading inside `**/.ssh/**` is denied outright).
+| A `change` place (default: Documents, Desktop, Downloads, Pictures, Videos, Music, Truly's workspace) | yes | yes (journaled, undoable) | asks |
+| A `look` place (default: Truly's own folder) | yes | asks | asks |
+| An `off` place | never | never | never |
+| Anywhere else | asks | asks | asks |
+| Off limits (`.ssh`, `AppData`, key files, `.env`…) | never | never | never |
+| Truly's own folder outside `workspace/` | (by place) | never, whatever place covers it | never |
+| Protected folders themselves (home, main folders, drive roots, Truly's folder) | (by place) | can't be moved or renamed | never |
+| Apps by name | on the apps list | | |
+| A connected app (when Ian has turned it on) | yes | make yes; change asks until "Always" | asks |
 
 ## 3. Decision procedure
 
-`Decider(query, policy, grants) -> Decision`, evaluated in order:
+`Governance.decide(capability, targets)`, every target must pass; the first deny wins, then the first ask:
 
-1. **Kill switch active?** → `deny` (reason: halted).
-2. **Scope in deny list?** → `deny`.
-3. **Budget exhausted?** → `deny`.
-4. **Tier ≤ `tiers.default_max` and scope in allow list?** → `allow` (grant_type: policy).
-5. **Capability in `escalation.always_confirm_capabilities`?** → `ask`.
-6. **Standing grant matches (capability, scope)?** → `allow` (grant_type: standing). Not available for tier 4.
-7. **Session grant matches?** → `allow` (grant_type: session).
-8. **Unconsumed one-time grant matches?** → `allow` and consume (grant_type: once).
-9. Otherwise → `ask`.
+1. **Kill switch** → deny.
+2. **No targets** (the clock, her reminders, her own persona and voice which have their own gates) → allow (`built_in`).
+3. **Odd paths** (network, device, NTFS streams) and **off limits** → deny.
+4. **Her own folder** for make/change/remove (except `workspace/`), **protected folders** for change/remove → deny.
+5. **Place is off** → deny.
+6. **Remove** → ask, with no "Always".
+7. **Inside a place with enough level** (look needs look or change; make and change need change), **app on the list**, **connected app on and the action allowed** → allow.
+8. Otherwise → ask, offering "Always" for the folder (a file's own folder), the app, or the app action.
 
-*As built (ADR-0011):* step 5 is checked before step 4, so an always-confirm capability asks even inside the allowed folders. Step 2 also covers `deny_write` (Jason's own folder, except `workspace/`) for anything with side effects. Policy-allowed actions are recorded as `grant_type: standing, decided_by: policy`.
+Budget (`tool_calls_per_request`) is checked before the decision. Every decision is a `policy.decision` event with its rule and reason.
 
-*As built (ADR-0013 §3, §5):* step 2 also refuses network and device paths and NTFS streams, and refuses to bin any folder on the `protected` list (home, the main user folders, the Jason folder, drive roots), whatever grant exists. Binning any other folder counts as tier 3, so it asks.
+## 4. The ask
 
-Every decision is a `policy.decision` event with the reason and the rule that fired. The dashboard shows it; L5 can say it in one sentence if the user asks "why did you need permission for that?"
+The question is a template (L4 §9): what, where, why she needs to ask, whether it's undoable, and the goal of the step. It shows in the chat and on the dashboard. Answers: **Yes, this once**; **Always** (worded for what it adds: "Yes, and let her change things in Taxes from now on"); **No**. Typing "yes", "always" or "no" in the chat works too. No answer in 120 s is a no. The step is suspended while waiting (`brain.waiting_for_user`).
 
-## 4. The `ask` flow
+"Always" adds a place to `data/places.json`, an app to the apps list, or an app action to "Just does it", and emits `policy.place.changed`. Ian changes or removes any of them in the Tools tab.
 
-When the decision is `ask`:
+## 5. Undo
 
-1. L4 emits `tool.confirm.needed { prompt }`. The prompt is built from a template: *what* capability, *on what* scope, *why* (the `goal` of the L3 step that requested it), and *side-effect class*.
-2. It surfaces in two places simultaneously: the dashboard's pending-confirmations panel and the active conversation channel (via L5, in Jason's voice: "I need to overwrite `report.md` to apply the fix — go ahead?").
-3. The user answers in either place with one of: `allow once`, `allow for this session`, `allow always` (standing; not offered for tier 4), `deny`.
-4. L7 records the grant, re-evaluates, L4 proceeds or aborts. Timeout (configurable, default 120 s) → treated as `deny`, and L3 is told the step was denied by timeout so it can tell the user and move on.
+Every make and change goes in `data/journal.ndjson` with how to reverse it (ADR-0017 §3). `fs.undo` and the Tools tab's Undo buttons reverse one change at a time, through the same permission check. Nothing in L4 deletes a file: undoing a new file sets it aside in `workspace/undone/`.
 
-The request is **suspended**, not failed, while waiting — L3 holds its plan in working memory (`brain.waiting_for_user`).
+## 6. Audit
 
-## 5. Scope semantics
+Every ask, answer, allow, deny, place change and connection switch lands in L7's hash-chained audit log (`data/audit/audit.ndjson`), independent of the event log. No capability executes without an audit pre-record.
 
-- **Paths**: glob patterns, case-insensitive on Windows, evaluated against the canonical absolute path *after* resolving symlinks/junctions (so a link out of the allowed folder doesn't escape).
-- **Apps**: by executable name and, where available, window title pattern.
-- **Hosts**: exact host or wildcard subdomain; scheme must be https unless explicitly allowed.
-- **None**: capability acts on no external resource (tier 0 things).
+## 7. Open questions
 
-Scopes compose with AND when a capability touches more than one (e.g. `run_script` touches an interpreter scope *and* a working-directory path scope).
-
-## 6. Worked examples
-
-| Request from L3 | Capability / scope | Tier | Decision | Why |
-|---|---|---|---|---|
-| "List the files in my Jason folder" | `fs.list_dir` / `Projects/Jason/**` | 1 | allow | ≤ default_max, in allow list |
-| "Read my SSH config" | `fs.read_file` / `~/.ssh/config` | 1 | deny | scope in deny list |
-| "Write a new file `notes.md` in Jason folder" | `fs.write_file` (new) / `Projects/Jason/notes.md` | 2 | allow | ≤ default_max, reversible |
-| "Overwrite `README.md`" | `fs.overwrite_file` / `Projects/Jason/README.md` | 3 | ask | irreversible; no standing grant |
-| same, after "allow always" | same | 3 | allow (standing) | standing grant matches exactly |
-| "Run `cleanup.py`" | `proc.run_script` / python + `Projects/Jason/**` | 2 | allow | sandboxed, allow-listed interpreter |
-| "Run `rm -rf build`" via shell | `proc.run_shell` / — | 4 | ask (every time) | tier 4; no standing grants |
-| "Email this to Sam" | none (no network capabilities exist; ADR-0009) | — | deny | Jason offers to open the draft in your mail app via `app.open_app` (tier 2) so *you* send it. |
-
-## 7. Audit
-
-Every `ask`/`allow`/`deny` decision, every grant change, and every tier-3+ execution lands in L7's hash-chained audit log, independent of the event log. The dashboard's Tools & Permissions view reads from both. There is no code path that executes a capability without an audit pre-record (see L4 failure modes).
-
-## 8. Open questions
-
-- **[TBD]** Standing grants with expiry (e.g. "allow for a week")? Simple to add; worth it for things like a project folder you're actively working in.
-- **[TBD]** Scope inheritance for files Jason itself created (it created `notes.md`; should it get overwrite rights to it without asking?). Lean: yes, as an automatic session grant, flagged in the audit.
-- **[TBD]** UI for bulk review: "show me everything Jason touched today" — belongs in L6's Tools view; needs the audit log to be queryable by day/scope.
-- **[RISK]** Confirmation fatigue. See L7 §9. The tier-2 default is the main lever; tune it from real usage data in L6.
+- **[TBD]** Places with an expiry ("change things here this week").
+- **[TBD]** "Show me everything she touched today": the journal and audit log hold it; the Tools tab shows the latest only.
+- **[RISK]** Confirmation fatigue. "Always" now covers a folder, which should cut repeat questions; watch `tool.confirm.needed` frequency.

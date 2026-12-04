@@ -45,6 +45,14 @@
           "brain.step.tool_result",
           "brain.waiting_for_user",
           "clock.reminder.fired",
+          "connection.changed",
+          "connection.found",
+          "connection.notified",
+          "connection.rejected",
+          "connection.status",
+          "fs.change.undone",
+          "fs.drive.added",
+          "fs.drive.removed",
           "memory.correct",
           "memory.extract.completed",
           "memory.extract.started",
@@ -90,11 +98,10 @@
           "policy.budget.warning",
           "policy.changed",
           "policy.decision",
-          "policy.grant.added",
-          "policy.grant.revoked",
           "policy.kill.cleared",
           "policy.kill.triggered",
           "policy.loaded",
+          "policy.place.changed",
           "runtime.boot.completed",
           "runtime.boot.started",
           "runtime.component.healthy",
@@ -602,6 +609,202 @@
         "missed",
         "reminder_id",
         "text"
+      ],
+      "additionalProperties": true
+    },
+    "connection.changed": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0018-app-connections.md",
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "on",
+            "off",
+            "gone"
+          ]
+        },
+        "actor": {},
+        "action": {},
+        "rule": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "actor",
+        "connection_id",
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "connection.found": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0018-app-connections.md",
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "name": {},
+        "state": {
+          "enum": [
+            "new",
+            "changed"
+          ]
+        },
+        "actions": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "connection_id",
+        "name",
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "connection.notified": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0018-app-connections.md",
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "connection_id",
+        "message",
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "connection.rejected": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0018-app-connections.md",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "folder",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "connection.status": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0018-app-connections.md",
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "up",
+            "down"
+          ]
+        },
+        "note": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "connection_id",
+        "status"
+      ],
+      "additionalProperties": true
+    },
+    "fs.change.undone": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
+      "type": "object",
+      "properties": {
+        "change_id": {
+          "type": "string"
+        },
+        "actor": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "actor",
+        "change_id"
+      ],
+      "additionalProperties": true
+    },
+    "fs.drive.added": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
+      "type": "object",
+      "properties": {
+        "drive": {
+          "type": "string"
+        },
+        "label": {},
+        "kind": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "drive",
+        "kind",
+        "label"
+      ],
+      "additionalProperties": true
+    },
+    "fs.drive.removed": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
+      "type": "object",
+      "properties": {
+        "drive": {
+          "type": "string"
+        },
+        "label": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "drive"
       ],
       "additionalProperties": true
     },
@@ -1443,7 +1646,7 @@
     },
     "policy.decision": {
       "x-layer": "L7",
-      "x-source": "docs/02-layers/L7-governance-and-safety.md",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
       "type": "object",
       "properties": {
         "tool_request_id": {},
@@ -1455,49 +1658,14 @@
           ]
         },
         "reason": {},
-        "tier_required": {},
-        "tier_granted": {}
+        "rule": {},
+        "effect": {}
       },
       "required": [
         "decision",
         "reason",
-        "tier_granted",
-        "tier_required",
+        "rule",
         "tool_request_id"
-      ],
-      "additionalProperties": true
-    },
-    "policy.grant.added": {
-      "x-layer": "L7",
-      "x-source": "docs/02-layers/L7-governance-and-safety.md",
-      "type": "object",
-      "properties": {
-        "capability": {},
-        "scope": {},
-        "grant_type": {},
-        "actor": {}
-      },
-      "required": [
-        "actor",
-        "capability",
-        "grant_type",
-        "scope"
-      ],
-      "additionalProperties": true
-    },
-    "policy.grant.revoked": {
-      "x-layer": "L7",
-      "x-source": "docs/02-layers/L7-governance-and-safety.md",
-      "type": "object",
-      "properties": {
-        "capability": {},
-        "scope": {},
-        "actor": {}
-      },
-      "required": [
-        "actor",
-        "capability",
-        "scope"
       ],
       "additionalProperties": true
     },
@@ -1544,6 +1712,30 @@
       "required": [
         "hash",
         "version"
+      ],
+      "additionalProperties": true
+    },
+    "policy.place.changed": {
+      "x-layer": "L7",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
+      "type": "object",
+      "properties": {
+        "place": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "actor": {},
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "actor",
+        "level",
+        "place"
       ],
       "additionalProperties": true
     },
@@ -1868,33 +2060,43 @@
     },
     "tool.permission.query": {
       "x-layer": "L4",
-      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
       "type": "object",
       "properties": {
         "tool_request_id": {},
-        "tier_required": {},
+        "effect": {
+          "enum": [
+            "look",
+            "make",
+            "change",
+            "remove"
+          ]
+        },
         "scope": {},
-        "side_effects": {}
+        "targets": {
+          "type": "array"
+        }
       },
       "required": [
+        "effect",
         "scope",
-        "side_effects",
-        "tier_required",
         "tool_request_id"
       ],
       "additionalProperties": true
     },
     "tool.permitted": {
       "x-layer": "L4",
-      "x-source": "docs/02-layers/L4-action-and-tools.md",
+      "x-source": "docs/05-decisions/ADR-0017-places-and-file-basics.md",
       "type": "object",
       "properties": {
         "tool_request_id": {},
         "grant_type": {
           "enum": [
-            "standing",
-            "session",
-            "once"
+            "place",
+            "built_in",
+            "connection",
+            "once",
+            "always"
           ]
         },
         "decided_by": {

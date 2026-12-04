@@ -1,9 +1,8 @@
 """Windows Job Objects (standard library ctypes only).
 
-Used for two things:
-  - llama-server processes: KILL_ON_JOB_CLOSE, so if Jason's core dies in any way (console closed, crash),
-    Windows kills the model servers too, and they never hold the GPU or their port afterwards;
-  - the script sandbox (ADR-0011 §4): one process, capped memory, killed when the run ends.
+Used for llama-server processes: KILL_ON_JOB_CLOSE, so if Jason's core dies in any way (console closed, crash),
+Windows kills the model servers too, and they never hold the GPU or their port afterwards. (The script sandbox
+that also used it was removed by ADR-0017.)
 Every function is a no-op that returns None off Windows, or if the call fails (best effort).
 """
 from __future__ import annotations

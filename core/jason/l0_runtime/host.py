@@ -121,12 +121,25 @@ class Host:
         self.hub = Hub()
         self.perception = Perception(self.bus)
         self.reminders = Reminders(cfg.data_dir / "reminders.json", on_fire=self._reminder_fired)
+        from jason.connections import Connections
+        from jason.l4_action.drives import DriveWatcher
+        pol = self.gov.policy
+        self.drives = DriveWatcher(lambda t, p, level="info": self.bus.publish(t, p, level=level),
+                                   every_s=float(pol.get("drives", {}).get("check_every_s", 5)), on_added=self._drive_added)
+        self.connections = Connections(cfg.root / "connections", cfg.data_dir / "connections.json",
+                                       lambda t, p, level="info", **kw: self.bus.publish(t, p, level=level, **kw),
+                                       policy=pol.get("connections", {}), on_found=self._connection_found,
+                                       on_notice=self._connection_notice)
         self.actions = Actions(self.bus, self.gov, root=cfg.root, data_dir=cfg.data_dir, reminders=self.reminders,
-                               artifacts=self.artifacts)
+                               artifacts=self.artifacts, drives=self.drives)
+        self.actions.connections = self.connections
         self.brain = Brain(root=cfg.root, bus=self.bus, artifacts=self.artifacts, memory=self.memory, persona=self.persona,
                            gov=self.gov, actions=self.actions, models=self.supervisor, hub=self.hub)
-        self.components += ["Perception", "Memory", "Brain", "Actions", "Governance", "PersonaStore", "Reminders"]
+        self.components += ["Perception", "Memory", "Brain", "Actions", "Governance", "PersonaStore", "Reminders",
+                            "Drives", "Connections"]
         self.reminders.start()
+        self.drives.start()
+        self.connections.start()
         self.voice = self._boot_voice()
         if installed:
             self.brain_mode = "real"
@@ -141,6 +154,7 @@ class Host:
         self.channel = make_server(cfg.observe_host, cfg.channel_port, perception=self.perception, brain=self.brain,
                                    hub=self.hub, memory=self.memory, status_fn=self.status, actions=self.actions,
                                    gov=self.gov, reminders=self.reminders, voice=self.voice,
+                                   drives=self.drives, connections=self.connections,
                                    dashboard_port=cfg.observe_port)
         self._start_thread(lambda: self.channel.serve_forever(poll_interval=0.25), "ChatChannel")
 
@@ -173,6 +187,32 @@ class Host:
         late = f" (this was due at {due[11:]}; I was off then)" if r.get("missed") else ""
         self.hub.send("main", {"type": "reminder", "reminder_id": r["id"], "text": f"Reminder: {r['text']}{late}"})
         self.memory.add_turn("main", "reminder-" + r["id"], "jason", f"Reminder: {r['text']}{late}")
+
+    def _say(self, kind: str, text: str, **extra) -> None:
+        """Truly tells Ian something unprompted: the chat (and a dashboard notification), and her memory."""
+        from jason.l0_runtime.ids import ulid
+        self.hub.send("main", {"type": kind, "text": text, **extra})
+        self.memory.add_turn("main", f"{kind}-{ulid()}", "jason", text)
+
+    def _drive_added(self, d: dict) -> None:
+        """ADR-0017 §4: a drive was plugged in. She says so, and that she'll ask before looking in it."""
+        name = f"{d['path']} ({d['label']})" if d.get("label") else d["path"]
+        level, _ = self.gov.places.level_of(d["path"])
+        if d["kind"] == "network":
+            tail = "It's a network drive, so I won't touch it (I stay offline)."
+        elif level in ("look", "change"):
+            tail = "You've already let me use it."
+        else:
+            tail = "I won't look in it unless you say so."
+        self._say("notice", f"A drive was plugged in: {name}. {tail}", source="drives")
+
+    def _connection_found(self, c) -> None:
+        """ADR-0018: an app's connection file appeared (or changed). It stays off until Ian turns it on."""
+        what = "changed its connection" if c.state == "changed" else "wants to connect to me"
+        self._say("notice", f"{c.name} {what}. It's off until you turn it on in the Tools tab.", source="connections")
+
+    def _connection_notice(self, c, name: str, message: str) -> None:
+        self._say("notice", f"{c.name}: {message}", source=c.id)
 
     def status(self) -> dict:
         return {"brain": self.brain_mode, "missing": self.missing, "models": dict(self.supervisor.status),

@@ -41,10 +41,10 @@ const replies = new Map<string, Reply>();
 let channelUp = false;
 let draftText = "";
 let sending = false;
-// permission questions (ADR-0011 §6) and reminders arrive on the chat channel
-interface Ask { tid: string; rid: string; prompt: string; options: string[]; answering: boolean }
+// permission questions (ADR-0017), reminders and notices (drives, connected apps) arrive on the chat channel
+interface Ask { tid: string; rid: string; prompt: string; options: string[]; always: string; answering: boolean }
 const asks = new Map<string, Ask>();
-interface Notice { id: string; text: string; at: number }
+interface Notice { id: string; text: string; at: number; icon: string }
 const notices: Notice[] = [];
 let toolsData: any = null;
 // voice (ADR-0012): created after `schedule` exists, see below
@@ -58,10 +58,11 @@ function connectChannel(): void {
     let msg: any;
     try { msg = JSON.parse(m.data); } catch { return; }
     if (msg.type === "reminder") { remind(msg.reminder_id ?? String(Date.now()), msg.text); return; }
+    if (msg.type === "notice") { remind(`n${Date.now()}${Math.random()}`, msg.text, "🔔 "); if (location.hash.startsWith("#/tools")) loadTools(); return; }
     if (msg.type === "voice_change") { if (location.hash.startsWith("#/voice")) loadVoiceCat(); return; }
     if (msg.type === "ask") {
       asks.set(msg.tool_request_id, { tid: msg.tool_request_id, rid: msg.request_id, prompt: msg.prompt,
-        options: msg.options ?? ["once", "deny"], answering: false });
+        options: msg.options ?? ["once", "deny"], always: msg.always_words ?? "", answering: false });
       if (document.hidden) notify("Truly needs a yes or no", msg.prompt);
     }
     if (msg.type === "answered") asks.delete(msg.tool_request_id);
@@ -107,9 +108,9 @@ function chime(): void {
   } catch { /* no audio */ }
 }
 
-function remind(id: string, text: string): void {
+function remind(id: string, text: string, icon = "⏰ "): void {
   if (notices.some((n) => n.id === id)) return;
-  notices.push({ id, text, at: Date.now() });
+  notices.push({ id, text, at: Date.now(), icon });
   notify("Truly", text);
   chime();
   schedule();
@@ -127,7 +128,7 @@ async function answerAsk(a: Ask, answer: string): Promise<void> {
   schedule();
 }
 
-const ANSWER_LABELS: Record<string, string> = { once: "Yes, this once", session: "Yes, until restart", standing: "Always", deny: "No" };
+const ANSWER_LABELS: Record<string, string> = { once: "Yes, this once", always: "Always", deny: "No" };
 
 function askingSig(): string {
   return [...asks.values()].map((a) => `${a.tid}${a.answering}`).join(",") + "|" + notices.map((n) => n.id).join(",");
@@ -136,14 +137,14 @@ function askingSig(): string {
 function askingCard(): Node | null {
   const kids: Node[] = [];
   for (const n of notices) {
-    kids.push(h("div", { class: "notice", role: "alert" }, h("strong", {}, "⏰ "), n.text,
+    kids.push(h("div", { class: "notice", role: "alert" }, h("strong", {}, n.icon), n.text,
       h("button", { class: "quiet", type: "button", onclick: () => { notices.splice(notices.indexOf(n), 1); schedule(); } }, "Dismiss")));
   }
   const a = [...asks.values()][0];
   if (a) {
-    const btns = (["once", "session", "standing", "deny"] as const).filter((o) => a.options.includes(o)).map((o) =>
+    const btns = (["once", "always", "deny"] as const).filter((o) => a.options.includes(o)).map((o) =>
       h("button", { type: "button", class: o === "deny" ? "ask-no" : o === "once" ? "ask-yes" : "quiet",
-        disabled: a.answering, onclick: () => answerAsk(a, o) }, ANSWER_LABELS[o]));
+        disabled: a.answering, onclick: () => answerAsk(a, o) }, o === "always" && a.always ? a.always : ANSWER_LABELS[o]));
     kids.push(h("div", { class: "asking", role: "alertdialog", "aria-label": "Truly is asking permission" },
       h("p", { class: "ask-q" }, h("strong", {}, "Truly is asking: "), a.prompt),
       h("div", { class: "ask-btns" }, ...btns),
@@ -686,7 +687,7 @@ function viewEvents(main: HTMLElement): void {
 }
 let frozen: JasonEvent[] = [];
 
-// ------------------------------------------------------------------ tools & permissions (ADR-0011)
+// ------------------------------------------------------------------ tools: places, drives, connected apps (ADR-0017, ADR-0018)
 async function loadTools(): Promise<void> {
   try {
     const r = await fetch(`${CHANNEL}/v1/tools`);
@@ -696,53 +697,129 @@ async function loadTools(): Promise<void> {
   schedule();
 }
 
+let toolsNote = "";
 async function post(path: string, body: unknown): Promise<void> {
   try {
-    await fetch(`${CHANNEL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  } catch { /* shown on next load */ }
+    const r = await fetch(`${CHANNEL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toolsNote = r.ok ? "" : ((await r.json().catch(() => ({}))).error ?? `That didn't work (${r.status}).`);
+  } catch { toolsNote = "Can't reach Truly's core."; }
   loadTools();
 }
 
-const TIER_WORDS = ["free", "reads", "changes things", "asks first", "Ian only"];
 function when(ts: number | string): string {
   const d = typeof ts === "number" ? new Date(ts * 1000) : new Date(ts);
   return d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const LEVEL_WORDS: Record<string, string> = { look: "Look", change: "Look and change", off: "Off", ask: "Asks first" };
+const EFFECT_LABEL: Record<string, string> = { look: "looks", make: "adds", change: "changes", remove: "removes" };
+const RULE_WORDS: Record<string, string> = { always: "Just does it", ask: "Asks first" };
+const newPlace = { path: "", level: "look" };
+let newApp = "";
+
+function levelPicker(path: string, current: string, allowNone: boolean): Node {
+  const opts = ["look", "change", "off"].map((l) => h("option", { value: l, selected: l === current }, LEVEL_WORDS[l]));
+  if (!current) opts.unshift(h("option", { value: "", selected: true, disabled: true }, "Asks first"));
+  if (allowNone) opts.push(h("option", { value: "none" }, "Back to default"));
+  return h("select", { "aria-label": `Level for ${path}`,
+    onchange: (e: Event) => post("/v1/places", { path, level: (e.target as HTMLSelectElement).value }) }, ...opts);
 }
 
 function viewTools(main: HTMLElement): void {
   ensureView(main, "tools", ["asking", "body"]);
   patch(main, "asking", askingSig(), askingCard);
   const d = toolsData;
-  patch(main, "body", JSON.stringify(d) + toolsError, () => {
+  patch(main, "body", JSON.stringify(d) + toolsError + toolsNote, () => {
     if (!d) return h("section", { class: "empty" }, h("p", {}, toolsError || "Loading…"));
-    const sec = (title: string, note: string, ...kids: Node[]) =>
+    const sec = (title: string, note: string, ...kids: (Node | null)[]) =>
       h("section", { class: "panel tools-panel" }, h("h2", {}, title), note ? h("p", { class: "hint" }, note) : null, ...kids);
+    const btn = (label: string, fn: () => void, cls = "quiet") => h("button", { class: cls, type: "button", onclick: fn }, label);
+
+    // places
+    const places = h("ul", { class: "tools-list" }, ...d.places.map((p: any) => h("li", {},
+      h("span", { class: "t-what" }, h("code", {}, p.path)),
+      h("span", { class: "t-when" }, p.by === "ian" ? "your choice" : "default"),
+      levelPicker(p.path, p.level, p.by === "ian"))));
+    const pathIn = h("input", { type: "text", class: "say-input", placeholder: "A folder or drive, like D:/Music", value: newPlace.path,
+      "aria-label": "Folder to add", oninput: (e: Event) => { newPlace.path = (e.target as HTMLInputElement).value; } });
+    const lvlIn = h("select", { "aria-label": "Level for the new folder", onchange: (e: Event) => { newPlace.level = (e.target as HTMLSelectElement).value; } },
+      ...["look", "change", "off"].map((l) => h("option", { value: l, selected: l === newPlace.level }, LEVEL_WORDS[l])));
+    const addPlace = h("div", { class: "ask-btns" }, pathIn, lvlIn,
+      btn("Add", () => { if (newPlace.path.trim()) { post("/v1/places", { path: newPlace.path.trim(), level: newPlace.level }); newPlace.path = ""; } }, "ask-yes"));
+
+    // drives
+    const drives = d.drives.length
+      ? h("ul", { class: "tools-list" }, ...d.drives.map((x: any) => h("li", {},
+        h("span", { class: "t-what" }, h("strong", {}, x.path), " ", x.label || "(no name)", ` · ${x.kind}`),
+        h("span", { class: "t-when" }, LEVEL_WORDS[x.level] ?? x.level),
+        x.kind === "network" ? h("span", { class: "muted" }, "network: never") : levelPicker(x.path, x.level === "ask" ? "" : x.level, false))))
+      : h("p", { class: "muted" }, "No drives found.");
+
+    // connected apps
+    const conns = d.connections;
+    const apps = conns.apps.length
+      ? h("ul", { class: "tools-list" }, ...conns.apps.map((c: any) => h("li", { class: "conn" },
+        h("div", {},
+          h("strong", {}, c.name), c.version ? ` ${c.version}` : "", c.maker ? ` · by ${c.maker}` : "",
+          h("span", { class: `t-tier conn-${c.state === "on" && c.status === "down" ? "changed" : c.state}` }, c.state === "on" ? (c.status === "down" ? "on, not answering" : "on")
+            : c.state === "new" ? "new: waiting for you" : c.state === "changed" ? "changed: check it" : "off"),
+          h("p", { class: "hint" }, c.description, c.uses_internet ? " Note: this app says it uses the internet itself." : ""),
+          h("ul", { class: "tools-list" }, ...c.actions.map((a: any) => h("li", {},
+            h("code", { class: "t-name" }, a.name), h("span", { class: "t-what" }, a.description),
+            h("span", { class: `t-tier eff-${a.effect}` }, EFFECT_LABEL[a.effect] ?? a.effect),
+            a.effect === "remove" ? h("span", { class: "muted" }, "Asks first")
+              : h("select", { "aria-label": `Rule for ${a.name}`, onchange: (e: Event) => post("/v1/connections/rule", { id: c.id, action: a.name, rule: (e.target as HTMLSelectElement).value }) },
+                ...["always", "ask"].map((r) => h("option", { value: r, selected: a.rule === r }, RULE_WORDS[r]))))))),
+        h("div", { class: "ask-btns" }, c.state === "on" ? btn("Turn off", () => post("/v1/connections/set", { id: c.id, on: false }))
+          : btn(c.state === "off" ? "Turn on" : "Approve and turn on", () => post("/v1/connections/set", { id: c.id, on: true }), "ask-yes")))))
+      : h("p", { class: "muted" }, "No apps yet. An app connects by putting its truly-connection.toml in ", h("code", {}, conns.folder ?? "connections"), "/<app>/.");
+    const problems = conns.problems?.length
+      ? h("ul", { class: "tools-list" }, ...conns.problems.map((p: any) => h("li", { class: "lvl-warn" }, h("code", {}, p.folder), ` ${p.reason}`)))
+      : null;
+
+    // changes (journal)
+    const changes = d.changes.length
+      ? h("ul", { class: "tools-list" }, ...d.changes.map((c: any) => h("li", {},
+        h("span", { class: "t-when" }, when(c.at)), h("span", { class: "t-what" }, c.summary),
+        c.undone ? h("span", { class: "muted" }, "undone") : c.undo ? btn("Undo", () => post("/v1/changes/undo", { id: c.id })) : h("span", { class: "muted" }, "can't undo"))))
+      : h("p", { class: "muted" }, "Nothing yet. Every file change she makes shows here with an Undo.");
+
     const rem = d.reminders.upcoming.length
       ? h("ul", { class: "tools-list" }, ...d.reminders.upcoming.map((r: any) => h("li", {},
         h("span", { class: "t-when" }, when(r.due)), h("span", { class: "t-what" }, r.text),
-        h("button", { class: "quiet", type: "button", onclick: () => post("/v1/reminders/cancel", { id: r.id }) }, "Cancel"))))
+        btn("Cancel", () => post("/v1/reminders/cancel", { id: r.id })))))
       : h("p", { class: "muted" }, "None set. Ask her: \"remind me at 9 to…\"");
-    const grants = d.grants.length
-      ? h("ul", { class: "tools-list" }, ...d.grants.map((g: any) => h("li", {},
-        h("span", { class: "t-what" }, h("code", {}, g.capability), " on ", h("code", {}, g.scope)),
-        h("span", { class: "t-when" }, g.grant_type === "standing" ? "always" : "until restart"),
-        h("button", { class: "quiet", type: "button", onclick: () => post("/v1/grants/revoke", { capability: g.capability, scope: g.scope }) }, "Revoke"))))
-      : h("p", { class: "muted" }, "None. When she asks and you answer \"Always\", it shows up here.");
-    const cat = h("ul", { class: "tools-list" }, ...d.catalog.map((c: any) => h("li", {},
-      h("code", { class: "t-name" }, c.name), h("span", { class: "t-what" }, c.description),
-      h("span", { class: `t-tier tier-${c.tier}` }, c.asks ? "asks first" : TIER_WORDS[c.tier] ?? `tier ${c.tier}`))));
-    const kindWord: Record<string, string> = { tool: "did", answer: "you answered", grant: "grant added", revoke: "grant revoked", deny: "blocked" };
+
+    const openApps = h("div", {}, h("ul", { class: "tools-list" }, ...d.apps.map((a: any) => h("li", {},
+      h("code", {}, a.app), h("span", { class: "t-when" }, a.by === "ian" ? "your choice" : "default"),
+      a.by === "ian" ? btn("Remove", () => post("/v1/apps", { app: a.app, allowed: false })) : null))),
+      h("div", { class: "ask-btns" }, h("input", { type: "text", class: "say-input", placeholder: "App name, like winword", value: newApp,
+        "aria-label": "App to allow", oninput: (e: Event) => { newApp = (e.target as HTMLInputElement).value; } }),
+        btn("Add", () => { if (newApp.trim()) { post("/v1/apps", { app: newApp.trim(), allowed: true }); newApp = ""; } }, "ask-yes")));
+
+    const kindWord: Record<string, string> = { tool: "did", answer: "you answered", place: "you allowed", deny: "blocked", connection: "app setting" };
     const acts = d.recent_actions.length
       ? h("ul", { class: "tools-list" }, ...d.recent_actions.slice(0, 30).map((a: any) => h("li", { class: a.kind === "deny" ? "lvl-warn" : "" },
         h("span", { class: "t-when" }, when(a.at)), h("span", { class: "t-kind" }, kindWord[a.kind] ?? a.kind),
-        h("span", { class: "t-what" }, h("code", {}, a.capability ?? ""), " ", a.scope && a.scope !== "-" ? a.scope : "",
+        h("span", { class: "t-what" }, h("code", {}, a.capability ?? a.place ?? a.connection ?? ""), " ",
+          a.scope && a.scope !== "-" ? a.scope : "", a.level ? ` → ${a.level}` : "", a.state ? ` → ${a.state}` : "",
           a.answer ? ` → ${ANSWER_LABELS[a.answer] ?? a.answer}` : "", a.reason ? ` (${a.reason})` : ""))))
       : h("p", { class: "muted" }, "Nothing yet.");
+
+    const cat = h("ul", { class: "tools-list" }, ...d.catalog.map((c: any) => h("li", {},
+      h("code", { class: "t-name" }, c.name), h("span", { class: "t-what" }, c.description),
+      h("span", { class: `t-tier eff-${c.effect}` }, EFFECT_LABEL[c.effect] ?? c.effect))));
+
     return h("div", { class: "tools-grid" },
+      toolsNote ? h("p", { class: "notice", role: "alert" }, toolsNote) : null,
+      sec("Places she can use", "Look = she can look, read and search. Look and change = she can also add, edit, copy, move and rename (every change can be undone). Off = never. Anywhere else she asks you first, and putting anything in the Recycle Bin always asks.", places, addPlace),
+      sec("Drives", "When you plug a drive in, she tells you, and asks before looking in it.", drives),
+      sec("Connected apps", "Your other programs. A new app stays off until you turn it on. Adding or looking things up just happens; changes ask until you pick \"Just does it\"; removing always asks.", apps, problems),
+      sec("Her changes", "Newest first.", changes),
       sec("Reminders", "", rem),
-      sec("Permissions you've given", "She asks before anything outside her allowed folders, and before overwriting a file.", grants),
+      sec("Apps she can open by name", "Files and folders follow the places above.", openApps),
       sec("What she did", "From the tamper-evident audit log.", acts),
-      sec("What she can do", "Inside Documents, Desktop, Downloads, Pictures, Videos, Music and her own folder. Anywhere else, she asks.", cat));
+      sec("Everything she can do", "", cat));
   });
 }
 

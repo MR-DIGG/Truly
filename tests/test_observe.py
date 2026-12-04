@@ -74,7 +74,7 @@ class TestFakeBrainAndObserve(unittest.TestCase):
         names = {s["name"] for s in spans.values()}
         for expected in ("perceive", "recall", "route", "plan", "draft", "commit", "express", "remember"):
             self.assertIn(expected, names)
-        self.assertTrue(any(n.startswith("tool:fs.list_dir") for n in names))
+        self.assertTrue(any(n.startswith("tool:fs.list") for n in names))
 
     def test_permission_ask_flow_recorded(self):
         types = [e["type"] for e in self.trace("e")["events"]]

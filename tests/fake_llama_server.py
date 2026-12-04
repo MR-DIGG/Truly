@@ -22,9 +22,9 @@ def act(body: dict) -> str:
     if "remind" in ian or "timer" in ian:
         plan = [("clock.set_reminder", {"text": "stretch your legs", "in_minutes": 0.15})]
     elif "update" in ian or "overwrite" in ian:
-        plan = [("fs.overwrite_file", {"path": docs + "/todo.md", "content": "- film\n- call Sam\n"})]
+        plan = [("fs.edit_file", {"path": docs + "/todo.md", "content": "- film\n- call Sam\n"})]
     elif "list" in ian or "what's in" in ian:
-        plan = [("fs.list_dir", {"path": docs})]
+        plan = [("fs.list", {"path": docs})]
     else:
         plan = []
     if len(results) < len(plan):
@@ -43,11 +43,11 @@ def script(body: dict) -> str:
         notes = sys_text.split("WORKING NOTES:", 1)[1]
         if "clock.set_reminder: ok" in notes:
             return "Done. I'll remind you to stretch in about ten seconds."
-        if "fs.overwrite_file: ok" in notes:
-            return "Updated todo.md in Documents. The old version is backed up."
+        if "fs.edit_file: ok" in notes:
+            return "Updated todo.md in Documents. The old version is saved."
         if "DENIED" in notes or "not ok" in notes:
             return "I didn't change it: you said no."
-        if "fs.list_dir: ok" in notes:
+        if "fs.list: ok" in notes:
             return "Your Documents folder has todo.md and a couple of other things."
     if "STAGE: REASON (fast)" in sys_text:
         if "morning" in last:

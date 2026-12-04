@@ -28,3 +28,7 @@ smoke-pylib/
 packaging/truly_version.py
 packaging/version_info.txt
 .tmp/
+
+# App connections live in Ian's app folder (each app's truly-connection.toml carries its secret, ADR-0018)
+connections/*
+!connections/README.md

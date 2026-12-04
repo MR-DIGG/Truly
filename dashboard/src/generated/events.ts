@@ -19,6 +19,14 @@ export type EventType =
   | "brain.step.tool_result"
   | "brain.waiting_for_user"
   | "clock.reminder.fired"
+  | "connection.changed"
+  | "connection.found"
+  | "connection.notified"
+  | "connection.rejected"
+  | "connection.status"
+  | "fs.change.undone"
+  | "fs.drive.added"
+  | "fs.drive.removed"
   | "memory.correct"
   | "memory.extract.completed"
   | "memory.extract.started"
@@ -64,11 +72,10 @@ export type EventType =
   | "policy.budget.warning"
   | "policy.changed"
   | "policy.decision"
-  | "policy.grant.added"
-  | "policy.grant.revoked"
   | "policy.kill.cleared"
   | "policy.kill.triggered"
   | "policy.loaded"
+  | "policy.place.changed"
   | "runtime.boot.completed"
   | "runtime.boot.started"
   | "runtime.component.healthy"
@@ -140,6 +147,14 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "brain.step.tool_result": "L3",
   "brain.waiting_for_user": "L3",
   "clock.reminder.fired": "L4",
+  "connection.changed": "L4",
+  "connection.found": "L4",
+  "connection.notified": "L4",
+  "connection.rejected": "L4",
+  "connection.status": "L4",
+  "fs.change.undone": "L4",
+  "fs.drive.added": "L4",
+  "fs.drive.removed": "L4",
   "memory.correct": "L2",
   "memory.extract.completed": "L2",
   "memory.extract.started": "L2",
@@ -185,11 +200,10 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "policy.budget.warning": "L7",
   "policy.changed": "L7",
   "policy.decision": "L7",
-  "policy.grant.added": "L7",
-  "policy.grant.revoked": "L7",
   "policy.kill.cleared": "L7",
   "policy.kill.triggered": "L7",
   "policy.loaded": "L7",
+  "policy.place.changed": "L7",
   "runtime.boot.completed": "L0",
   "runtime.boot.started": "L0",
   "runtime.component.healthy": "L0",
@@ -378,6 +392,70 @@ export interface ClockReminderFiredPayload {
   text: unknown;
   due_at: unknown;
   missed: unknown;
+}
+
+/** connection.changed (L4) */
+export interface ConnectionChangedPayload {
+  connection_id: string;
+  state: "on" | "off" | "gone";
+  actor: unknown;
+  action?: unknown;
+  rule?: unknown;
+  summary?: string;
+}
+
+/** connection.found (L4) */
+export interface ConnectionFoundPayload {
+  connection_id: string;
+  name: unknown;
+  state: "new" | "changed";
+  actions?: number;
+  summary?: string;
+}
+
+/** connection.notified (L4) */
+export interface ConnectionNotifiedPayload {
+  connection_id: string;
+  name: string;
+  message: string;
+  summary?: string;
+}
+
+/** connection.rejected (L4) */
+export interface ConnectionRejectedPayload {
+  folder: string;
+  reason: string;
+  summary?: string;
+}
+
+/** connection.status (L4) */
+export interface ConnectionStatusPayload {
+  connection_id: string;
+  status: "up" | "down";
+  note?: unknown;
+  summary?: string;
+}
+
+/** fs.change.undone (L4) */
+export interface FsChangeUndonePayload {
+  change_id: string;
+  actor: unknown;
+  summary?: string;
+}
+
+/** fs.drive.added (L4) */
+export interface FsDriveAddedPayload {
+  drive: string;
+  label: unknown;
+  kind: unknown;
+  summary?: string;
+}
+
+/** fs.drive.removed (L4) */
+export interface FsDriveRemovedPayload {
+  drive: string;
+  label?: unknown;
+  summary?: string;
 }
 
 /** memory.correct (L2) */
@@ -701,23 +779,8 @@ export interface PolicyDecisionPayload {
   tool_request_id: unknown;
   decision: "allow" | "deny" | "ask";
   reason: unknown;
-  tier_required: unknown;
-  tier_granted: unknown;
-}
-
-/** policy.grant.added (L7) */
-export interface PolicyGrantAddedPayload {
-  capability: unknown;
-  scope: unknown;
-  grant_type: unknown;
-  actor: unknown;
-}
-
-/** policy.grant.revoked (L7) */
-export interface PolicyGrantRevokedPayload {
-  capability: unknown;
-  scope: unknown;
-  actor: unknown;
+  rule: unknown;
+  effect?: unknown;
 }
 
 /** policy.kill.cleared (L7) */
@@ -735,6 +798,14 @@ export interface PolicyKillTriggeredPayload {
 export interface PolicyLoadedPayload {
   version: unknown;
   hash: unknown;
+}
+
+/** policy.place.changed (L7) */
+export interface PolicyPlaceChangedPayload {
+  place: string;
+  level: string;
+  actor: unknown;
+  summary?: string;
 }
 
 /** runtime.boot.completed (L0) */
@@ -868,15 +939,15 @@ export interface ToolFailedPayload {
 /** tool.permission.query (L4) */
 export interface ToolPermissionQueryPayload {
   tool_request_id: unknown;
-  tier_required: unknown;
+  effect: "look" | "make" | "change" | "remove";
   scope: unknown;
-  side_effects: unknown;
+  targets?: unknown[];
 }
 
 /** tool.permitted (L4) */
 export interface ToolPermittedPayload {
   tool_request_id: unknown;
-  grant_type: "standing" | "session" | "once";
+  grant_type: "place" | "built_in" | "connection" | "once" | "always";
   decided_by: "policy" | "user";
 }
 

@@ -1,4 +1,4 @@
-"""Phase 3 tests (roadmap exit criteria; ADR-0011): tools, permissions, asks, grants, sandbox, reminders, audit."""
+"""Tools and permissions (ADR-0017): places, file basics, the change journal, drives, asks, reminders, audit."""
 from __future__ import annotations
 
 import http.client
@@ -16,7 +16,8 @@ from test_brain import Rig
 
 from jason.channels import make_server, typed_answer
 from jason.l0_runtime.bus import EventBus
-from jason.l4_action import REGISTRY, Actions, scope_of
+from jason.l4_action import BUILT_IN, targets_of
+from jason.l4_action.drives import DriveWatcher
 from jason.l4_action.reminders import Reminders
 from jason.l7_governance import AuditLog, Governance, canon, load_policy
 
@@ -35,13 +36,13 @@ def act_script(plan):
             return json.dumps({"thought": "finished", "tool": "done", "args": {}, "notes": " | ".join(results)})
         if "STAGE: DRAFT" in system:
             notes = system.split("WORKING NOTES:", 1)[1]
-            return "Done. " + ("I made notes-summary.md next to it." if "fs.write_file" in notes else "Checked.")
+            return "Done. " + ("I made notes-summary.md next to it." if "fs.create_file" in notes else "Checked.")
         return default_script(body)
     return script
 
 
 class ToolRig(Rig):
-    """A Rig whose policy allows a temp 'home' folder (stand-in for ~/Documents) and has a reminders service."""
+    """A Rig with a temp 'Documents' place (look and change) and a reminders service."""
 
     def __init__(self, script, **kw):
         super().__init__(script, **kw)
@@ -49,13 +50,16 @@ class ToolRig(Rig):
         self.home.mkdir()
         self.outside = Path(tempfile.mkdtemp()) / "Elsewhere"
         self.outside.mkdir()
-        paths = self.gov.policy["scopes"]["paths"]
-        paths["allow"] = paths["allow"] + [str(self.home).replace("\\", "/") + "/**"]
+        self.gov.places.set(str(self.home), "change")
         self.fired: list[dict] = []
         self.reminders = Reminders(self.data / "reminders.json", on_fire=self.fired.append, popup=False)
         self.opened: list[str] = []
         a = self.brain.actions
         a.reminders, a.opener, a.root, a.data_dir = self.reminders, self.opened.append, self.proj, self.data
+
+    def inv(self, cap, args, rid=None):
+        return self.brain.actions.invoke(cap, args, goal="test", request_id=rid or ("r-" + cap), thread_id="main",
+                                         step_id="s1", step_span="sp")
 
     def ask_answerer(self, answer: str, delay: float = 0.05):
         """Answer the next permission question like the dashboard would."""
@@ -79,75 +83,79 @@ def tool_events(rig, type_):
     return [e for e in rig.events if e["type"] == type_]
 
 
+
 class TestExitCriterion(unittest.TestCase):
     def test_list_read_write_and_report_with_full_trace(self):
-        """Roadmap Phase 3 exit: from one request, list a folder, read a file, write a summary beside it, report."""
+        """From one request: look in a folder, read a file, write a summary beside it, report."""
         rig = None
         try:
-            tmp_home = Path(tempfile.mkdtemp()) / "Documents"
-            tmp_home.mkdir()
-            (tmp_home / "notes.md").write_text("# Notes\nBuy film.\nCall Sam.\n", encoding="utf-8")
-            folder = str(tmp_home).replace("\\", "/")
-            plan = [("fs.list_dir", {"path": folder}), ("fs.read_file", {"path": folder + "/notes.md"}),
-                    ("fs.write_file", {"path": folder + "/notes-summary.md", "content": "Two to-dos: film, Sam.\n"})]
-            rig = ToolRig(act_script(plan))
-            paths = rig.gov.policy["scopes"]["paths"]
-            paths["allow"].append(folder + "/**")
+            rig = ToolRig(lambda b: "")
+            folder = str(rig.home).replace("\\", "/")
+            (rig.home / "notes.md").write_text("# Notes\nBuy film.\nCall Sam.\n", encoding="utf-8")
+            rig.mock.script = act_script([("fs.list", {"path": folder}), ("fs.read", {"path": folder + "/notes.md"}),
+                                          ("fs.create_file", {"path": folder + "/notes-summary.md",
+                                                              "content": "Two to-dos: film, Sam.\n"})])
             rid, out = rig.say("summarize the notes file in my documents folder into a new file next to it")
-            self.assertEqual((tmp_home / "notes-summary.md").read_text(encoding="utf-8"), "Two to-dos: film, Sam.\n")
+            self.assertEqual((rig.home / "notes-summary.md").read_text(encoding="utf-8"), "Two to-dos: film, Sam.\n")
             self.assertIn("notes-summary.md", out[-1]["text"])
             route = next(e for e in rig.events if e["type"] == "brain.route.decided" and e["request_id"] == rid)
             self.assertEqual((route["payload"]["request_class"], route["payload"]["path"]), ("task_tool", "deliberate"))
             caps = [e["payload"]["capability"] for e in tool_events(rig, "tool.requested")]
-            self.assertEqual(caps, ["fs.list_dir", "fs.read_file", "fs.write_file"])
-            self.assertEqual(len(tool_events(rig, "tool.audit")), 3, "an audit pre-record for every call")
-            self.assertEqual(len(tool_events(rig, "tool.completed")), 3)
-            self.assertEqual(len(tool_events(rig, "brain.step.tool_result")), 3, "each call is a side-branch on the trace")
+            self.assertEqual(caps, ["fs.list", "fs.read", "fs.create_file"])
+            for t in ("tool.validated", "tool.permission.query", "policy.decision", "tool.permitted", "tool.audit",
+                      "tool.started", "tool.completed", "brain.step.tool_result"):
+                self.assertEqual(len(tool_events(rig, t)), 3, t)
+            permitted = tool_events(rig, "tool.permitted")[0]["payload"]
+            self.assertEqual((permitted["grant_type"], permitted["decided_by"]), ("place", "policy"))
             self.assertTrue(rig.gov.audit.verify())
             self.assertTrue(any(m["type"] == "status" and m.get("stage") == "act" for m in out), "chat shows the work")
         finally:
             if rig:
                 rig.close()
 
-    def test_overwrite_asks_and_allow_always_becomes_a_revocable_grant(self):
-        target = None
+    def test_outside_a_place_asks_and_always_adds_the_folder(self):
         rig = ToolRig(lambda b: "")
         try:
-            target = rig.home / "report.md"
+            target = rig.outside / "report.md"
             target.write_text("old", encoding="utf-8")
             path = str(target).replace("\\", "/")
-            rig.mock.script = act_script([("fs.overwrite_file", {"path": path, "content": "new"})])
+            rig.mock.script = act_script([("fs.edit_file", {"path": path, "content": "new"})])
             asks_seen = []
-            rig.brain.actions.asker, real = (lambda tid, info: (asks_seen.append(info), real(tid, info))), \
-                rig.brain.actions.asker
-            rig.ask_answerer("standing")
-            rid, out = rig.say("update report.md in my documents to say new")
+            real = rig.brain.actions.asker
+            rig.brain.actions.asker = lambda tid, info: (asks_seen.append(info), real(tid, info))
+            rig.ask_answerer("always")
+            rid, out = rig.say("update report.md in the Elsewhere folder to say new")
             self.assertEqual(target.read_text(encoding="utf-8"), "new")
             self.assertEqual(len(asks_seen), 1)
-            self.assertIn("overwrite report.md", asks_seen[0]["prompt"])
-            self.assertIn("standing", asks_seen[0]["options"])
+            self.assertIn("change report.md", asks_seen[0]["prompt"])
+            self.assertIn("I can undo it", asks_seen[0]["prompt"])
+            self.assertEqual(asks_seen[0]["options"], ["once", "always", "deny"])
+            self.assertIn("Elsewhere", asks_seen[0]["always_words"])
             self.assertTrue(any(m["type"] == "ask" for m in out), "the question reaches the chat")
             self.assertIn("tool.confirm.needed", rig.types(rid))
             self.assertIn("brain.waiting_for_user", rig.types(rid))
             permitted = [e for e in tool_events(rig, "tool.permitted") if e["request_id"] == rid][-1]["payload"]
-            self.assertEqual((permitted["grant_type"], permitted["decided_by"]), ("standing", "user"))
+            self.assertEqual((permitted["grant_type"], permitted["decided_by"]), ("always", "user"))
+            changed = tool_events(rig, "policy.place.changed")[-1]["payload"]
+            self.assertEqual((changed["place"], changed["level"]), (canon(rig.outside), "change"))
             backups = list((rig.data / "backups").rglob("*report.md"))
             self.assertEqual([b.read_text(encoding="utf-8") for b in backups], ["old"], "the old version is kept")
-            grants = json.loads((rig.data / "grants.json").read_text(encoding="utf-8"))
-            self.assertEqual([(g["capability"], g["grant_type"]) for g in grants], [("fs.overwrite_file", "standing")])
+            saved = json.loads((rig.data / "places.json").read_text(encoding="utf-8"))
+            self.assertIn({"path": canon(rig.outside), "level": "change"},
+                          [{"path": p["path"], "level": p["level"]} for p in saved["places"]])
 
-            # second time: no question
-            rig.mock.script = act_script([("fs.overwrite_file", {"path": path, "content": "newer"})])
+            # second time: no question, the place covers it
+            rig.mock.script = act_script([("fs.edit_file", {"path": path, "content": "newer"})])
             asks_seen.clear()
             rid2, _ = rig.say("update report.md again to say newer")
             self.assertEqual(target.read_text(encoding="utf-8"), "newer")
             self.assertEqual(asks_seen, [])
             d = [e for e in tool_events(rig, "policy.decision") if e["request_id"] == rid2][-1]["payload"]
-            self.assertEqual(d["rule"], "step 6: standing grant")
+            self.assertEqual(d["rule"], "6 inside a place")
 
-            # revoke → it asks again
-            self.assertTrue(rig.gov.grants.revoke("fs.overwrite_file", canon(path)))
-            self.assertEqual(rig.gov.grants.listing(), [])
+            # Ian takes it back → it asks again
+            rig.gov.places.set(str(rig.outside), "none")
+            self.assertEqual(rig.gov.decide("fs.edit_file", [("path", canon(target), "change")]).decision, "ask")
         finally:
             rig.close()
 
@@ -157,7 +165,7 @@ class TestExitCriterion(unittest.TestCase):
             f = rig.outside / "x.txt"
             f.write_text("hi", encoding="utf-8")
             rig.gov.policy.setdefault("escalation", {})["ask_timeout_s"] = 0.3
-            rig.mock.script = act_script([("fs.read_file", {"path": str(f)})])
+            rig.mock.script = act_script([("fs.read", {"path": str(f)})])
             rid, out = rig.say("read x.txt in the Elsewhere folder")  # nobody answers
             denied = [e["payload"] for e in tool_events(rig, "tool.denied") if e["request_id"] == rid]
             self.assertEqual(denied[0]["reason"], "no answer within the time limit")
@@ -170,74 +178,70 @@ class TestExitCriterion(unittest.TestCase):
             rig.close()
 
 
-class TestSandbox(unittest.TestCase):
-    def test_script_writing_outside_its_scope_fails_inside_the_sandbox_and_is_reported(self):
-        rig = ToolRig(lambda b: "")
-        try:
-            victim = rig.home / "victim.txt"
-            code = f"open(r'{victim}', 'w').write('pwned')"
-            rig.mock.script = act_script([("proc.run_script", {"code": code})])
-            rid, out = rig.say("run a script that writes victim.txt")
-            self.assertFalse(victim.exists())
-            failed = [e["payload"] for e in tool_events(rig, "tool.failed") if e["request_id"] == rid]
-            self.assertTrue(failed and "sandbox blocked it" in failed[0]["message"], failed)
-            res = [e["payload"] for e in tool_events(rig, "brain.step.tool_result") if e["request_id"] == rid]
-            self.assertFalse(res[0]["ok"])
-        finally:
-            rig.close()
-
-    def test_script_runs_reads_allowed_files_and_keeps_its_output(self):
-        rig = ToolRig(lambda b: "")
-        try:
-            data = rig.home / "nums.csv"
-            data.write_text("a\n1\n2\n3\n", encoding="utf-8")
-            code = (f"import csv\nrows=list(csv.DictReader(open(r'{data}')))\nprint(sum(int(r['a']) for r in rows))\n"
-                    "open('result.txt','w').write('6')")
-            rig.mock.script = act_script([("proc.run_script", {"code": code})])
-            rid, out = rig.say("run a script to add up nums.csv")
-            done = [e["payload"] for e in tool_events(rig, "tool.completed") if e["request_id"] == rid]
-            self.assertTrue(done, [e["payload"] for e in tool_events(rig, "tool.failed")])
-            self.assertIn("wrote 1 file", done[0]["summary"])
-            self.assertEqual(len(list((rig.proj / "workspace" / "scripts").rglob("result.txt"))), 1)
-        finally:
-            rig.close()
-
-
-class TestScopes(unittest.TestCase):
+class TestPlaces(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp()) / "Jason"
+        self.root = Path(tempfile.mkdtemp()) / "Truly"
         (self.root / "config").mkdir(parents=True)
         src = Path(__file__).resolve().parent.parent / "config" / "policy.toml"
         (self.root / "config" / "policy.toml").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         self.gov = Governance(self.root, self.root / "data", load_policy(self.root))
 
-    def d(self, cap, path):
-        c = REGISTRY[cap]
-        return self.gov.decide(cap, canon(path), c.tier, c.side_effects).decision
+    def d(self, path, effect="look"):
+        return self.gov.decide("x", [("path", canon(path), effect)]).decision
 
-    def test_jason_folder_is_read_only_except_workspace(self):
-        self.assertEqual(self.d("fs.read_file", self.root / "config" / "policy.toml"), "allow")
-        self.assertEqual(self.d("fs.write_file", self.root / "config" / "evil.toml"), "deny")
-        self.assertEqual(self.d("fs.overwrite_file", self.root / "config" / "policy.toml"), "deny")
-        self.assertEqual(self.d("fs.move_to_trash", self.root / "core"), "deny")
-        self.assertEqual(self.d("fs.write_file", self.root / "workspace" / "draft.md"), "allow")
+    def test_her_own_folder_is_look_only_except_workspace(self):
+        self.assertEqual(self.d(self.root / "config" / "policy.toml"), "allow")
+        self.assertEqual(self.d(self.root / "config" / "evil.toml", "make"), "deny")
+        self.assertEqual(self.d(self.root / "config" / "policy.toml", "change"), "deny")
+        self.assertEqual(self.d(self.root / "data" / "places.json", "change"), "deny", "she can't edit her own permissions")
+        self.assertEqual(self.d(self.root / "core", "remove"), "deny")
+        self.assertEqual(self.d(self.root / "workspace" / "draft.md", "make"), "allow")
+        self.gov.places.set(str(self.root / "config"), "change")
+        self.assertEqual(self.d(self.root / "config" / "policy.toml", "change"), "deny", "no place unlocks her own code")
 
-    def test_home_folders_and_deny_list(self):
+    def test_home_folders_and_off_limits(self):
         home = Path.home()
-        self.assertEqual(self.d("fs.list_dir", home / "Documents"), "allow", "the folder itself, not just its contents")
-        self.assertEqual(self.d("fs.write_file", home / "Desktop" / "new.txt"), "allow")
-        self.assertEqual(self.d("fs.overwrite_file", home / "Desktop" / "new.txt"), "ask", "tier 3 always asks")
-        self.assertEqual(self.d("fs.read_file", home / ".ssh" / "id_rsa"), "deny")
-        self.assertEqual(self.d("fs.read_file", home / "Documents" / "keys" / "server.pem"), "deny")
-        self.assertEqual(self.d("fs.read_file", home / "AppData" / "Roaming" / "x"), "deny")
-        self.assertEqual(self.d("fs.read_file", Path(tempfile.gettempdir()) / "x.txt"), "ask")
+        self.assertEqual(self.d(home / "Documents"), "allow", "the folder itself, not just its contents")
+        self.assertEqual(self.d(home / "Desktop" / "new.txt", "make"), "allow")
+        self.assertEqual(self.d(home / "Desktop" / "new.txt", "change"), "allow", "changes are undoable")
+        self.assertEqual(self.d(home / "Desktop" / "new.txt", "remove"), "ask", "the Recycle Bin always asks")
+        self.assertEqual(self.d(home / ".ssh" / "id_rsa"), "deny")
+        self.assertEqual(self.d(home / "Documents" / "keys" / "server.pem"), "deny")
+        self.assertEqual(self.d(home / "AppData" / "Roaming" / "x"), "deny")
+        self.assertEqual(self.d(Path(tempfile.gettempdir()) / "x.txt"), "ask")
+
+    def test_most_specific_place_wins_and_off_means_never(self):
+        docs = Path.home() / "Documents"
+        self.gov.places.set(str(docs / "Private"), "off")
+        self.gov.places.set(str(docs / "Archive"), "look")
+        self.assertEqual(self.d(docs / "Private" / "diary.txt"), "deny")
+        self.assertEqual(self.d(docs / "Archive" / "a.txt"), "allow")
+        self.assertEqual(self.d(docs / "Archive" / "a.txt", "change"), "ask")
+        d = self.gov.decide("x", [("path", canon(docs / "Archive" / "a.txt"), "change")])
+        self.assertEqual(d.offer, {"kind": "place", "path": canon(docs / "Archive"), "level": "change"})
+        self.assertEqual(self.d(docs / "a.txt", "change"), "allow")
+        self.gov.places.set(str(docs / "Private"), "none")
+        self.assertEqual(self.d(docs / "Private" / "diary.txt"), "allow", "back to the default")
+        levels = {p["path"]: (p["level"], p["by"]) for p in self.gov.places.listing()}
+        self.assertEqual(levels[canon(docs / "Archive")], ("look", "ian"))
+        self.assertEqual(levels[canon(docs)], ("change", "default"))
+
+    def test_kill_switch_stops_everything(self):
+        (self.root / "data").mkdir(exist_ok=True)
+        (self.root / "data" / "KILL").write_text("x")
+        self.assertEqual(self.gov.decide("clock.now", []).decision, "deny")
 
     def test_apps(self):
-        c = REGISTRY["app.open"]
-        self.assertEqual(self.gov.decide("app.open", "notepad", c.tier, c.side_effects).decision, "allow")
-        self.assertEqual(self.gov.decide("app.open", "regedit", c.tier, c.side_effects).decision, "ask")
-        self.assertEqual(scope_of(c, {"target": "Notepad"}, self.root), "notepad")
-        self.assertTrue(scope_of(c, {"target": "~/Documents/a.txt"}, self.root).endswith("/Documents/a.txt"))
+        c = BUILT_IN["pc.open"]
+        self.assertEqual(self.gov.decide("pc.open", [("app", "notepad", "look")]).decision, "allow")
+        d = self.gov.decide("pc.open", [("app", "regedit", "look")])
+        self.assertEqual((d.decision, d.offer), ("ask", {"kind": "app", "app": "regedit"}))
+        self.gov.places.allow_app("regedit")
+        self.assertEqual(self.gov.decide("pc.open", [("app", "regedit", "look")]).decision, "allow")
+        t, _ = targets_of(c, {"target": "Notepad"}, self.root, {})
+        self.assertEqual(t[0][:2], ("app", "notepad"))
+        t, _ = targets_of(c, {"target": "~/Documents/a.txt"}, self.root, {})
+        self.assertTrue(t[0][1].endswith("/Documents/a.txt"))
 
     def test_audit_chain_verifies_after_1000_entries(self):
         log = AuditLog(self.root / "data" / "audit2.ndjson")
@@ -247,55 +251,137 @@ class TestScopes(unittest.TestCase):
         self.assertEqual(log.tail(3)[0]["i"], 999)
 
 
-class TestToolsDirect(unittest.TestCase):
+class TestFileBasics(unittest.TestCase):
     def setUp(self):
         self.rig = ToolRig(lambda b: "")
+        self.h = self.rig.home
 
     def tearDown(self):
         self.rig.close()
 
     def inv(self, cap, args):
-        return self.rig.brain.actions.invoke(cap, args, goal="test", request_id="r-" + cap, thread_id="main",
-                                             step_id="s1", step_span="sp")
+        return self.rig.inv(cap, args)
 
-    def test_files(self):
-        h = self.rig.home
+    def test_look(self):
+        h = self.h
         (h / "sub").mkdir()
         (h / "a.md").write_text("alpha\nthe needle is here\n", encoding="utf-8")
         (h / "sub" / "b.txt").write_text("beta", encoding="utf-8")
         (h / "bin.dat").write_bytes(b"\x00\x01\x02")
-        r = self.inv("fs.list_dir", {"path": str(h)})
+        r = self.inv("fs.list", {"path": str(h)})
         self.assertTrue(r.ok, r.error)
         self.assertTrue(r.output.splitlines()[1].startswith("[folder] sub"), r.output)
         r = self.inv("fs.search", {"folder": str(h), "text": "NEEDLE"})
         self.assertIn("a.md", r.output)
         self.assertIn("line 2", r.output)
         self.assertIn("1 found", r.summary)
-        r = self.inv("fs.read_file", {"path": str(h / "bin.dat")})
-        self.assertFalse(r.ok)
+        r = self.inv("fs.search", {"folder": str(h), "name": "b"})
+        self.assertIn("b.txt", r.output, "a plain name is a part-of-the-name match")
+        r = self.inv("fs.info", {"path": str(h / "sub")})
+        self.assertIn("folder with 1 item", r.output)
+        r = self.inv("fs.read", {"path": str(h / "bin.dat")})
         self.assertIn("isn't a text file", r.error)
-        r = self.inv("fs.write_file", {"path": str(h / "a.md"), "content": "x"})
-        self.assertFalse(r.ok)
-        self.assertIn("already exists", r.error)
-        self.rig.ask_answerer("once")            # binning a whole folder always asks (ADR-0013 §3)
-        r = self.inv("fs.move_to_trash", {"path": str(h / "sub")})
-        self.assertTrue(r.ok, r.error)
-        asked = [e for e in self.rig.events if e["type"] == "tool.confirm.needed"]
-        self.assertEqual(len(asked), 1, "the folder needed a yes")
-        self.assertFalse((h / "sub").exists())
-        r = self.inv("fs.read_file", {"path": str(h / "missing.md")})
+        r = self.inv("fs.read", {"path": str(h / "missing.md")})
         self.assertIn("doesn't exist", r.error)
-        r = self.inv("fs.read_file", {"pth": "x"})
+        r = self.inv("fs.read", {"pth": "x"})
         self.assertIn("missing 'path'", r.error)
 
+    def test_make_move_rename_and_never_replace(self):
+        h = self.h
+        r = self.inv("fs.new_folder", {"path": str(h / "Taxes" / "2026")})
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue((h / "Taxes" / "2026").is_dir())
+        (h / "receipt.pdf").write_bytes(b"%PDF")
+        r = self.inv("fs.move", {"path": str(h / "receipt.pdf"), "to": str(h / "Taxes" / "2026")})
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue((h / "Taxes" / "2026" / "receipt.pdf").exists())
+        self.assertFalse((h / "receipt.pdf").exists())
+        r = self.inv("fs.rename", {"path": str(h / "Taxes" / "2026" / "receipt.pdf"), "new_name": "Receipt - Jan.pdf"})
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue((h / "Taxes" / "2026" / "Receipt - Jan.pdf").exists())
+        self.assertIn("a name can't contain", self.inv("fs.rename", {"path": str(h / "Taxes"), "new_name": "a/b"}).error)
+        (h / "other.pdf").write_bytes(b"x")
+        r = self.inv("fs.rename", {"path": str(h / "other.pdf"), "new_name": "Receipt - Jan.pdf"})
+        self.assertTrue(r.ok, "different folder, no clash")
+        r = self.inv("fs.move", {"path": str(h / "Receipt - Jan.pdf"), "to": str(h / "Taxes" / "2026")})
+        self.assertIn("already something called", r.error)
+        self.assertEqual((h / "Receipt - Jan.pdf").read_bytes(), b"x", "nothing replaced")
+        r = self.inv("fs.copy", {"path": str(h / "Taxes"), "to": str(h / "Taxes copy")})
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue((h / "Taxes copy" / "2026" / "Receipt - Jan.pdf").exists())
+        self.assertIn("into itself", self.inv("fs.move", {"path": str(h / "Taxes"), "to": str(h / "Taxes" / "2026")}).error)
+        r = self.inv("fs.create_file", {"path": str(h / "todo.md"), "content": "x"})
+        self.assertTrue(r.ok)
+        self.assertIn("already exists", self.inv("fs.create_file", {"path": str(h / "todo.md"), "content": "y"}).error)
+        r = self.inv("fs.edit_file", {"path": str(h / "todo.md"), "content": "y", "add_to_end": True})
+        self.assertEqual((h / "todo.md").read_text(encoding="utf-8"), "x\ny")
+
+    def test_remove_empty_folders_only_and_bin_asks(self):
+        h = self.h
+        (h / "empty").mkdir()
+        (h / "full").mkdir()
+        (h / "full" / "keep.txt").write_text("k")
+        self.assertTrue(self.inv("fs.remove_empty_folder", {"path": str(h / "empty")}).ok)
+        self.assertFalse((h / "empty").exists())
+        r = self.inv("fs.remove_empty_folder", {"path": str(h / "full")})
+        self.assertIn("isn't empty", r.error)
+        self.assertTrue((h / "full" / "keep.txt").exists())
+        self.rig.ask_answerer("deny")
+        r = self.inv("fs.recycle", {"path": str(h / "full")})
+        self.assertTrue(r.denied)
+        self.assertTrue((h / "full").exists())
+        self.rig.ask_answerer("once")
+        r = self.inv("fs.recycle", {"path": str(h / "full")})
+        self.assertTrue(r.ok, r.error)
+        self.assertFalse((h / "full").exists())
+        asked = [e for e in self.rig.events if e["type"] == "tool.confirm.needed"]
+        self.assertEqual(len(asked), 2)
+        self.assertIn("Recycle Bin", asked[-1]["payload"]["prompt"])
+        self.assertEqual(self.inv("fs.recycle", {"path": str(Path.home() / "Documents")}).denied, True, "protected: no ask")
+
+    def test_every_change_can_be_undone(self):
+        h = self.h
+        self.inv("fs.new_folder", {"path": str(h / "Box")})
+        (h / "a.txt").write_text("one", encoding="utf-8")
+        self.inv("fs.move", {"path": str(h / "a.txt"), "to": str(h / "Box")})
+        self.inv("fs.rename", {"path": str(h / "Box" / "a.txt"), "new_name": "b.txt"})
+        self.inv("fs.edit_file", {"path": str(h / "Box" / "b.txt"), "content": "two"})
+        self.inv("fs.create_file", {"path": str(h / "new.md"), "content": "made"})
+        recent = self.inv("fs.recent_changes", {})
+        self.assertIn("Created", recent.output)
+        # undo newest first
+        r = self.inv("fs.undo", {})
+        self.assertTrue(r.ok, r.error)
+        self.assertFalse((h / "new.md").exists())
+        self.assertEqual(len(list((self.rig.proj / "workspace" / "undone").rglob("new.md"))), 1, "set aside, not deleted")
+        self.assertTrue(self.inv("fs.undo", {}).ok)
+        self.assertEqual((h / "Box" / "b.txt").read_text(encoding="utf-8"), "one")
+        self.assertTrue(self.inv("fs.undo", {}).ok)
+        self.assertTrue((h / "Box" / "a.txt").exists())
+        self.assertTrue(self.inv("fs.undo", {}).ok)
+        self.assertTrue((h / "a.txt").exists())
+        self.assertTrue(self.inv("fs.undo", {}).ok)
+        self.assertFalse((h / "Box").exists(), "the empty folder she made is gone again")
+        self.assertIn("no change of mine to undo", self.inv("fs.undo", {}).error)
+        undone = [e["payload"] for e in self.rig.events if e["type"] == "fs.change.undone"]
+        self.assertEqual((len(undone), undone[0]["actor"]), (5, "truly"))
+        self.assertTrue(all(c["undone"] for c in self.rig.brain.actions.journal.recent() if c["undo"]))
+
+    def test_a_file_changed_since_she_made_it_is_left_alone(self):
+        self.inv("fs.create_file", {"path": str(self.h / "n.md"), "content": "mine"})
+        (self.h / "n.md").write_text("Ian's edit", encoding="utf-8")
+        self.assertIn("has changed since", self.inv("fs.undo", {}).error)
+        self.assertTrue((self.h / "n.md").exists())
+
     def test_open_and_refuse_programs(self):
-        (self.rig.home / "pic.png").write_bytes(b"png")
-        (self.rig.home / "setup.exe").write_bytes(b"MZ")
-        self.assertTrue(self.inv("app.open", {"target": str(self.rig.home / "pic.png")}).ok)
-        self.assertTrue(self.inv("app.open", {"target": "notepad"}).ok)
-        r = self.inv("app.open", {"target": str(self.rig.home / "setup.exe")})
-        self.assertFalse(r.ok)
+        (self.h / "pic.png").write_bytes(b"png")
+        (self.h / "setup.exe").write_bytes(b"MZ")
+        self.assertTrue(self.inv("pc.open", {"target": str(self.h / "pic.png")}).ok)
+        self.assertTrue(self.inv("pc.open", {"target": "notepad"}).ok)
+        r = self.inv("pc.open", {"target": str(self.h / "setup.exe")})
         self.assertIn("run a program", r.error)
+        self.rig.ask_answerer("deny")
+        self.assertTrue(self.inv("pc.open", {"target": "regedit"}).denied, "not on the apps list: asks")
         self.assertEqual(len(self.rig.opened), 2)
 
     def test_reminders(self):
@@ -309,8 +395,6 @@ class TestToolsDirect(unittest.TestCase):
         fired = self.rig.reminders.check(now=time.time() + 11 * 60)
         self.assertEqual([f["text"] for f in fired], ["check the oven"])
         self.assertEqual(self.rig.fired[0]["id"], rid)
-        self.assertEqual(self.rig.reminders.upcoming(), [])
-        # missed while off: fires on the next check, marked
         self.rig.reminders.add("stretch", in_minutes=1)
         later = self.rig.reminders.check(now=time.time() + 3600)
         self.assertTrue(later[0]["missed"])
@@ -318,24 +402,59 @@ class TestToolsDirect(unittest.TestCase):
 
     def test_unknown_tool_and_budget(self):
         self.assertIn("no tool called", self.inv("fs.format_disk", {}).error)
+        self.assertIn("no tool called", self.inv("proc.run_script", {}).error, "the sandbox is gone (ADR-0017)")
         self.rig.gov.policy["budgets"]["tool_calls_per_request"] = 2
         for _ in range(2):
-            self.assertTrue(self.rig.brain.actions.invoke("clock.now", {}, goal="", request_id="b", thread_id="main",
-                                                          step_id="s1", step_span="sp").ok)
-        r = self.rig.brain.actions.invoke("clock.now", {}, goal="", request_id="b", thread_id="main",
-                                          step_id="s1", step_span="sp")
+            self.assertTrue(self.rig.inv("clock.now", {}, rid="b").ok)
+        r = self.rig.inv("clock.now", {}, rid="b")
         self.assertTrue(r.denied)
+        self.assertIn("policy.budget.exhausted", [e["type"] for e in self.rig.events])
+
+
+class TestDrives(unittest.TestCase):
+    def test_plugging_in_and_out_is_announced(self):
+        drives = [{"path": "C:", "label": "Windows", "kind": "fixed", "total": 100, "free": 50}]
+        events, added = [], []
+        w = DriveWatcher(lambda t, p: events.append((t, p)), lister=lambda: list(drives), on_added=added.append)
+        w.check()
+        self.assertEqual(events, [], "the first look is the baseline")
+        drives.append({"path": "E:", "label": "SANDISK", "kind": "removable", "total": 64, "free": 60})
+        w.check()
+        self.assertEqual(events[-1][0], "fs.drive.added")
+        self.assertEqual((events[-1][1]["drive"], events[-1][1]["label"]), ("E:", "SANDISK"))
+        self.assertEqual(added[0]["path"], "E:")
+        drives.pop()
+        w.check()
+        self.assertEqual(events[-1][0], "fs.drive.removed")
+        self.assertEqual(len(w.current()), 1)
+
+    def test_drive_events_validate_and_new_drives_ask(self):
+        rig = ToolRig(lambda b: "")
+        try:
+            lst = [{"path": "/", "label": "", "kind": "fixed", "total": 1, "free": 1}]
+            w = DriveWatcher(lambda t, p: rig.bus.publish(t, p), lister=lambda: list(lst))
+            w.check()
+            lst.append({"path": "E:", "label": "USB", "kind": "removable", "total": 1, "free": 1})
+            w.check()
+            self.assertIn("fs.drive.added", [e["type"] for e in rig.events])
+            rig.brain.actions.services["drives"] = w
+            out = rig.inv("fs.list_drives", {}).output
+            self.assertIn("E:  USB  removable", out)
+            self.assertIn("I'd have to ask", out)
+            self.assertEqual(rig.gov.decide("fs.list", [("path", "E:", "look")]).decision, "ask")
+        finally:
+            rig.close()
 
 
 class TestChannelTools(unittest.TestCase):
     def test_typed_answers(self):
         self.assertEqual(typed_answer("yes"), "once")
-        self.assertEqual(typed_answer("yeah, always"), "standing")
-        self.assertEqual(typed_answer("ok for this session"), "session")
+        self.assertEqual(typed_answer("yeah, always"), "always")
+        self.assertEqual(typed_answer("yes from now on"), "always")
         self.assertEqual(typed_answer("no"), "deny")
         self.assertIsNone(typed_answer("what's the weather"))
 
-    def test_tools_view_answer_and_typed_yes(self):
+    def test_tools_view_answer_places_and_undo(self):
         rig = ToolRig(lambda b: "")
         srv = make_server("127.0.0.1", 0, perception=rig.perception, brain=rig.brain, hub=rig.hub, memory=rig.memory,
                           status_fn=lambda: {}, actions=rig.brain.actions, gov=rig.gov, reminders=rig.reminders)
@@ -349,35 +468,51 @@ class TestChannelTools(unittest.TestCase):
             r = c.getresponse()
             return r.status, json.loads(r.read() or b"{}")
         try:
-            target = rig.home / "r.md"
+            target = rig.outside / "r.md"
             target.write_text("old", encoding="utf-8")
-            rig.mock.script = act_script([("fs.overwrite_file", {"path": str(target), "content": "new"})])
-            rig.perception.perceive  # noqa: B018
-            p = rig.perception.perceive("update r.md")
-            rig.brain.submit(p)
+            rig.mock.script = act_script([("fs.edit_file", {"path": str(target), "content": "new"})])
+            rig.brain.submit(rig.perception.perceive("update r.md"))
             deadline = time.time() + 10
             while time.time() < deadline and not rig.brain.actions.asks.pending():
                 time.sleep(0.02)
             status, view = call("GET", "/v1/tools")
             self.assertEqual(status, 200)
             self.assertEqual(len(view["pending"]), 1)
-            self.assertIn("fs.list_dir", [c["name"] for c in view["catalog"]])
-            self.assertTrue(next(c for c in view["catalog"] if c["name"] == "fs.overwrite_file")["asks"])
+            names = [c["name"] for c in view["catalog"]]
+            for n in ("fs.list", "fs.move", "fs.rename", "fs.new_folder", "fs.remove_empty_folder", "fs.list_drives",
+                      "fs.undo", "pc.open", "clock.set_reminder"):
+                self.assertIn(n, names)
+            self.assertNotIn("proc.run_script", names)
             status, body = call("POST", "/v1/say", {"text": "yes, always"})
-            self.assertEqual(body, {"answered": "standing"})
+            self.assertEqual(body, {"answered": "always"})
             deadline = time.time() + 10
             while time.time() < deadline and target.read_text(encoding="utf-8") != "new":
                 time.sleep(0.02)
             self.assertEqual(target.read_text(encoding="utf-8"), "new")
             time.sleep(0.2)
             status, view = call("GET", "/v1/tools")
-            self.assertEqual([g["capability"] for g in view["grants"]], ["fs.overwrite_file"])
-            self.assertTrue(any(a.get("kind") == "grant" for a in view["recent_actions"]))
-            g = view["grants"][0]
-            self.assertEqual(call("POST", "/v1/grants/revoke", {"capability": g["capability"], "scope": g["scope"]})[0], 200)
-            self.assertEqual(call("GET", "/v1/tools")[1]["grants"], [])
-            self.assertIn("policy.grant.revoked", [e["type"] for e in rig.events])
+            mine = [p for p in view["places"] if p["by"] == "ian"]
+            self.assertIn(canon(rig.outside), [p["path"] for p in mine])
+            self.assertTrue(any(a.get("kind") == "place" for a in view["recent_actions"]))
+            self.assertEqual(view["changes"][0]["undo"]["kind"], "restore")
+            # Ian undoes it from the Tools tab
+            self.assertEqual(call("POST", "/v1/changes/undo", {"id": view["changes"][0]["id"]})[0], 202)
+            deadline = time.time() + 10
+            while time.time() < deadline and target.read_text(encoding="utf-8") != "old":
+                time.sleep(0.02)
+            self.assertEqual(target.read_text(encoding="utf-8"), "old")
+            time.sleep(0.1)
+            self.assertEqual([e["payload"]["actor"] for e in rig.events if e["type"] == "fs.change.undone"], ["ian"])
+            # Ian removes the place and turns another off
+            self.assertEqual(call("POST", "/v1/places", {"path": str(rig.outside), "level": "none"})[0], 200)
+            self.assertEqual(call("POST", "/v1/places", {"path": str(rig.home), "level": "off"})[0], 200)
+            self.assertEqual(call("POST", "/v1/places", {"path": str(rig.home), "level": "bogus"})[0], 400)
+            self.assertEqual(rig.gov.decide("fs.read", [("path", canon(rig.home / "a"), "look")]).decision, "deny")
+            self.assertIn("policy.place.changed", [e["type"] for e in rig.events])
+            self.assertEqual(call("POST", "/v1/apps", {"app": "winword", "allowed": True})[0], 200)
+            self.assertTrue(rig.gov.places.app_allowed("winword"))
             self.assertEqual(call("POST", "/v1/answer", {"answer": "once"})[0], 409, "nothing pending")
+            self.assertEqual(call("POST", "/v1/grants/revoke", {})[0], 404, "the old grants endpoint is gone")
         finally:
             srv.shutdown()
             rig.close()

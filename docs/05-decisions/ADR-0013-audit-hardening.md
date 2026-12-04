@@ -1,6 +1,6 @@
 # ADR-0013 — Audit hardening: local request guard, sandbox fixes, protected folders, data retention
 
-- **Status:** Accepted
+- **Status:** Accepted; the sandbox parts superseded by ADR-0017 (the sandbox was removed, 2026-12-04)
 - **Date:** 2026-10-22
 - **Deciders:** Claude as project director (Ian can veto any line)
 - **Affects:** L0 (channel and observe servers, EgressGuard, ModelSupervisor), L2 (recall), L4 (sandbox, Recycle Bin, app.open), L5 (Shaper, PersonaGate), L6 (retention, dashboard), L7 (decide: protected folders, odd paths), `config/policy.toml`, `schema/events.schema.json`. Findings are in `docs/audits/2026-10-22-system-audit.md`.

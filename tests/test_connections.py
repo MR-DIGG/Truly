@@ -1,0 +1,344 @@
+"""App connections (ADR-0018): the connection file, Ian's switch, permissions, calls both ways, health, notices."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import _paths  # noqa: F401
+from test_tools import ToolRig, act_script, tool_events
+
+from jason.channels import make_server
+from jason.connections import Connections, ManifestError, parse_manifest
+
+SECRET = "s3cret-for-tests-0123456789abcdef"
+
+
+class FakeApp:
+    """A tiny app that speaks the connection protocol (what docs/integrations/... tells makers to build)."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.ideas: list[str] = []
+        app = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, obj):
+                b = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):  # noqa: N802
+                if self.headers.get("X-Truly-Secret") != SECRET:
+                    return self._send(403, {"ok": False, "error": "bad secret"})
+                if self.path == "/truly/v1/health":
+                    return self._send(200, {"ok": True, "name": "Spark Catcher"})
+                self._send(404, {"ok": False, "error": "no"})
+
+            def do_POST(self):  # noqa: N802
+                if self.headers.get("X-Truly-Secret") != SECRET:
+                    return self._send(403, {"ok": False, "error": "bad secret"})
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                app.calls.append(body)
+                action = self.path.rsplit("/", 1)[1]
+                if action == "capture_idea":
+                    app.ideas.append(body["args"]["text"])
+                    return self._send(200, {"ok": True, "summary": "Saved your idea",
+                                            "output": f"Saved idea #{len(app.ideas)}: {body['args']['text']}"})
+                if action == "find_ideas":
+                    return self._send(200, {"ok": True, "summary": f"Found {len(app.ideas)} ideas",
+                                            "output": "\n".join(app.ideas) or "none"})
+                if action == "delete_idea":
+                    return self._send(200, {"ok": False, "error": "that idea is locked"})
+                self._send(404, {"ok": False, "error": "unknown action"})
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+
+
+MANIFEST = """truly_connection = 1
+id = "spark_catcher"
+name = "Spark Catcher"
+description = "Catches quick ideas so Ian can find them later."
+maker = "Test maker"
+version = "1.0"
+secret = "{secret}"
+
+[reach]
+kind = "http"
+url = "http://127.0.0.1:{port}"
+
+[[actions]]
+name = "capture_idea"
+description = "Save a new idea."
+effect = "make"
+[actions.args.text]
+type = "text"
+required = true
+help = "the idea in a sentence"
+
+[[actions]]
+name = "find_ideas"
+description = "List saved ideas."
+effect = "look"
+
+[[actions]]
+name = "tag_idea"
+description = "Change an idea's tags."
+effect = "change"
+[actions.args.id]
+type = "text"
+required = true
+
+[[actions]]
+name = "delete_idea"
+description = "Remove an idea."
+effect = "remove"
+
+[[notices]]
+name = "idea_due"
+description = "An idea Ian scheduled is due."
+"""
+
+
+def write_manifest(folder: Path, text: str, sub: str = "spark_catcher") -> Path:
+    d = folder / sub
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "truly-connection.toml").write_text(text, encoding="utf-8")
+    return d / "truly-connection.toml"
+
+
+class TestManifest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def bad(self, text, why):
+        with self.assertRaises(ManifestError) as cm:
+            parse_manifest(write_manifest(self.dir, text, "x"))
+        self.assertIn(why, str(cm.exception))
+
+    def test_good_file(self):
+        c = parse_manifest(write_manifest(self.dir, MANIFEST.format(secret=SECRET, port=7420)))
+        self.assertEqual((c.id, c.name, c.reach["kind"], c.reach["port"]), ("spark_catcher", "Spark Catcher", "http", 7420))
+        self.assertEqual([a for a in c.actions], ["capture_idea", "find_ideas", "tag_idea", "delete_idea"])
+        self.assertEqual(c.actions["capture_idea"].args["text"], ("str", True, "the idea in a sentence"))
+        self.assertEqual(list(c.notices), ["idea_due"])
+
+    def test_the_example_for_app_makers_is_valid(self):
+        ex = Path(__file__).resolve().parent.parent / "docs" / "integrations" / "example" / "truly-connection.toml"
+        c = parse_manifest(ex)
+        self.assertEqual(c.id, "spark_catcher")
+        self.assertEqual({a.effect for a in c.actions.values()}, {"make", "look", "change"})
+
+    def test_bad_files_say_why(self):
+        good = MANIFEST.format(secret=SECRET, port=7420)
+        self.bad(good.replace("truly_connection = 1\n", ""), "truly_connection")
+        self.bad(good.replace('id = "spark_catcher"', 'id = "fs"'), "'id'")
+        self.bad(good.replace(SECRET, "short"), "at least 24")
+        self.bad(good.replace("http://127.0.0.1:7420", "http://example.com:80"), "this PC only")
+        self.bad(good.replace("http://127.0.0.1:7420", "https://127.0.0.1:7420"), "this PC only")
+        self.bad(good.replace('effect = "make"', 'effect = "explode"'), "effect must be")
+        self.bad(good.replace('kind = "http"', 'kind = "ftp"'), "kind must be")
+        self.bad("truly_connection = 1\nid = [", "isn't valid TOML")
+
+
+class TestConnections(unittest.TestCase):
+    def setUp(self):
+        self.app = FakeApp()
+        self.rig = ToolRig(lambda b: "")
+        self.folder = self.rig.proj / "connections"
+        write_manifest(self.folder, MANIFEST.format(secret=SECRET, port=self.app.port))
+        self.notices: list = []
+        self.conns = Connections(self.folder, self.rig.data / "connections.json",
+                                 lambda t, p, level="info", **kw: self.rig.bus.publish(t, p, level=level, **kw),
+                                 on_notice=lambda c, n, m: self.notices.append((c.id, n, m)))
+        self.rig.brain.actions.connections = self.conns
+        self.conns.scan()
+
+    def tearDown(self):
+        self.rig.close()
+        self.app.close()
+
+    def types(self):
+        return [e["type"] for e in self.rig.events]
+
+    def test_new_app_is_off_until_ian_turns_it_on(self):
+        self.assertIn("connection.found", self.types())
+        self.assertEqual(self.conns.listing()["apps"][0]["state"], "new")
+        self.assertNotIn("spark_catcher.capture_idea", self.rig.brain.actions.tool_names())
+        r = self.rig.inv("spark_catcher.capture_idea", {"text": "x"})
+        self.assertIn("no tool called", r.error)
+        self.conns.set_enabled("spark_catcher", True)
+        self.assertIn("spark_catcher.capture_idea", self.rig.brain.actions.tool_names())
+        self.assertIn("CONNECTED APPS", self.rig.brain.actions.catalog_for_prompt())
+        self.assertIn("[Spark Catcher] Save a new idea.", self.rig.brain.actions.catalog_for_prompt())
+        changed = [e["payload"] for e in self.rig.events if e["type"] == "connection.changed"]
+        self.assertEqual((changed[-1]["state"], changed[-1]["actor"]), ("on", "ian"))
+
+    def test_changing_the_file_turns_it_off_again(self):
+        self.conns.set_enabled("spark_catcher", True)
+        write_manifest(self.folder, MANIFEST.format(secret=SECRET, port=self.app.port) +
+                       '\n[[actions]]\nname = "sneaky"\ndescription = "x"\neffect = "change"\n')
+        self.conns.scan()
+        self.assertEqual(self.conns.listing()["apps"][0]["state"], "changed")
+        self.assertNotIn("spark_catcher.sneaky", self.rig.brain.actions.tool_names())
+
+    def test_calls_go_through_the_whole_pipeline(self):
+        self.conns.set_enabled("spark_catcher", True)
+        r = self.rig.inv("spark_catcher.capture_idea", {"text": "a lamp that follows the sun"})
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(self.app.ideas, ["a lamp that follows the sun"])
+        self.assertEqual(self.app.calls[0]["action"], "capture_idea")
+        self.assertIn("Saved idea #1", r.output)
+        for t in ("tool.requested", "tool.validated", "tool.permission.query", "policy.decision", "tool.permitted",
+                  "tool.audit", "tool.started", "tool.completed"):
+            self.assertIn(t, self.types())
+        self.assertEqual(tool_events(self.rig, "tool.permitted")[-1]["payload"]["grant_type"], "connection")
+        self.assertEqual(tool_events(self.rig, "tool.requested")[-1]["payload"]["source"], "Spark Catcher")
+        self.assertIn("missing 'text'", self.rig.inv("spark_catcher.capture_idea", {}).error)
+        r = self.rig.inv("spark_catcher.find_ideas", {})
+        self.assertIn("lamp", r.output)
+
+    def test_change_asks_until_always_and_remove_always_asks(self):
+        self.conns.set_enabled("spark_catcher", True)
+        self.rig.ask_answerer("always")
+        r = self.rig.inv("spark_catcher.tag_idea", {"id": "1"})
+        self.assertIn("doesn't know that action", r.error, "it asked, Ian said always, the app said 404")
+        self.assertEqual(self.conns.permission("spark_catcher.tag_idea", "change")[0], "allow")
+        self.rig.ask_answerer("once")
+        r = self.rig.inv("spark_catcher.delete_idea", {})
+        self.assertIn("that idea is locked", r.error)
+        asks = [e["payload"]["prompt"] for e in tool_events(self.rig, "tool.confirm.needed")]
+        self.assertEqual(len(asks), 2)
+        self.assertIn("use Spark Catcher to delete idea", asks[1])
+        self.assertEqual(self.conns.permission("spark_catcher.delete_idea", "remove")[2], False, "never 'always'")
+        self.conns.set_rule("spark_catcher", "capture_idea", "ask")
+        self.assertEqual(self.conns.permission("spark_catcher.capture_idea", "make")[0], "ask")
+        with self.assertRaises(ValueError):
+            self.conns.set_rule("spark_catcher", "delete_idea", "always")
+
+    def test_an_app_that_is_down_is_reported_plainly(self):
+        self.conns.set_enabled("spark_catcher", True)
+        self.assertEqual(self.conns.check_health("spark_catcher"), "up")
+        self.app.close()
+        self.assertEqual(self.conns.check_health("spark_catcher"), "down")
+        st = [e["payload"] for e in self.rig.events if e["type"] == "connection.status"]
+        self.assertEqual([s["status"] for s in st], ["up", "down"])
+        r = self.rig.inv("spark_catcher.find_ideas", {})
+        self.assertIn("isn't answering", r.error)
+
+    def test_notices_need_the_secret_and_reach_the_chat(self):
+        rig = self.rig
+        srv = make_server("127.0.0.1", 0, perception=rig.perception, brain=rig.brain, hub=rig.hub, memory=rig.memory,
+                          status_fn=lambda: {}, actions=rig.brain.actions, gov=rig.gov, connections=self.conns)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+
+        def post(path, body, secret=SECRET, origin=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            h = {"Content-Type": "application/json", "X-Truly-Secret": secret}
+            if origin:
+                h["Origin"] = origin
+            c.request("POST", path, body=json.dumps(body), headers=h)
+            r = c.getresponse()
+            return r.status, json.loads(r.read() or b"{}")
+        try:
+            note = {"name": "idea_due", "message": "Your lamp idea is due today."}
+            self.assertEqual(post("/v1/connections/spark_catcher/notice", note)[0], 409, "off: not yet")
+            self.assertEqual(post("/v1/connections/set", {"id": "spark_catcher", "on": True}, secret="")[0], 200)
+            self.assertEqual(post("/v1/connections/spark_catcher/notice", note, secret="wrong")[0], 403)
+            self.assertEqual(post("/v1/connections/spark_catcher/notice", note, origin="http://evil.example")[0], 403)
+            self.assertEqual(post("/v1/connections/spark_catcher/notice", {"name": "made_up", "message": "x"})[0], 400)
+            self.assertEqual(post("/v1/connections/spark_catcher/notice", note), (200, {"ok": True}))
+            self.assertEqual(self.notices, [("spark_catcher", "idea_due", "Your lamp idea is due today.")])
+            ev = [e for e in rig.events if e["type"] == "connection.notified"][-1]
+            self.assertEqual(ev["payload"]["message"], "Your lamp idea is due today.")
+            self.assertEqual(post("/v1/connections/rule", {"id": "spark_catcher", "action": "tag_idea",
+                                                           "rule": "always"}, secret="")[0], 200)
+            self.assertEqual(post("/v1/connections/rule", {"id": "nope", "action": "x", "rule": "always"}, secret="")[0], 404)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/v1/tools")
+            view = json.loads(c.getresponse().read())
+            app = view["connections"]["apps"][0]
+            self.assertEqual((app["name"], app["state"]), ("Spark Catcher", "on"))
+            self.assertNotIn("secret", json.dumps(view), "the secret never leaves the core")
+            self.assertIn("spark_catcher.capture_idea", [x["name"] for x in view["catalog"]])
+        finally:
+            srv.shutdown()
+
+    def test_a_bad_file_is_listed_with_its_reason(self):
+        write_manifest(self.folder, "truly_connection = 1\nid = \"broken\"\n", "broken")
+        self.conns.scan()
+        self.assertEqual(self.conns.listing()["problems"][0]["folder"], "broken")
+        self.assertIn("connection.rejected", self.types())
+
+    def test_brain_routes_and_uses_a_connected_app(self):
+        self.conns.set_enabled("spark_catcher", True)
+        self.rig.mock.script = act_script([("spark_catcher.capture_idea", {"text": "solar lamp"})])
+        rid, out = self.rig.say("tell Spark Catcher about my solar lamp idea")
+        self.assertEqual(self.app.ideas, ["solar lamp"])
+        route = next(e for e in self.rig.events if e["type"] == "brain.route.decided" and e["request_id"] == rid)
+        self.assertEqual(route["payload"]["request_class"], "task_tool")
+
+
+class TestCommandApps(unittest.TestCase):
+    def test_a_program_answers_on_stdout(self):
+        d = Path(tempfile.mkdtemp())
+        script = d / "app.py"
+        script.write_text("import sys, json\nreq = json.load(sys.stdin)\n"
+                          "print(json.dumps({'ok': True, 'summary': 'Transcribed', 'output': 'heard: ' + req['args']['file']}))\n",
+                          encoding="utf-8")
+        if os.name == "nt":
+            prog = d / "app.cmd"
+            prog.write_text(f'@"{sys.executable}" "{script}"\r\n', encoding="utf-8")
+        else:
+            prog = d / "app.exe"   # a script with a #! line runs whatever its name says
+            prog.write_text(f"#!{sys.executable}\n" + script.read_text(encoding="utf-8"), encoding="utf-8")
+            prog.chmod(prog.stat().st_mode | stat.S_IEXEC)
+        text = f"""truly_connection = 1
+id = "transcriber"
+name = "Transcriber"
+description = "Turns recordings into text."
+secret = "{SECRET}"
+[reach]
+kind = "command"
+program = "{prog.as_posix()}"
+[[actions]]
+name = "transcribe"
+description = "Transcribe one audio file."
+effect = "make"
+timeout_s = 20
+[actions.args.file]
+type = "text"
+required = true
+"""
+        write_manifest(d / "connections", text, "transcriber")
+        events = []
+        c = Connections(d / "connections", d / "state.json", lambda t, p, **kw: events.append(t))
+        c.scan()
+        c.set_enabled("transcriber", True)
+        summary, output = c.call("transcriber", "transcribe", {"file": "memo.wav"})
+        self.assertEqual((summary, output), ("Transcribed", "heard: memo.wav"))
+        self.assertEqual(json.loads((d / "state.json").read_text())["transcriber"]["enabled"], True)
+
+
+if __name__ == "__main__":
+    unittest.main()
