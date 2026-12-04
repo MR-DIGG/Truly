@@ -43,6 +43,8 @@ A capability's declared tier is a floor. Policy can raise it for a scope (e.g. `
 
 *As built (ADR-0013 §3, §5):* step 2 also refuses network and device paths and NTFS streams, and refuses to bin any folder on the `protected` list (home, the main user folders, the Jason folder, drive roots), whatever grant exists. Binning any other folder counts as tier 3, so it asks.
 
+*As built (ADR-0017):* step 4 has a second, look-only scope. `scopes.paths.read` (default `?:/**`, every local drive) lets tier-1 capabilities with no side effects (list, read, search, inspect, transcribe) run without asking; anything that changes something there still asks. Network drives are refused in step 2 like network paths. Capabilities with no scope at all (`fs.list_drives`, `media.jobs`) are in scope when they have no side effects.
+
 Every decision is a `policy.decision` event with the reason and the rule that fired. The dashboard shows it; L5 can say it in one sentence if the user asks "why did you need permission for that?"
 
 ## 4. The `ask` flow

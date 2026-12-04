@@ -53,7 +53,12 @@ executor: inprocess
 
 | Namespace | Capabilities | Tier | Side effects |
 |---|---|---|---|
-| `fs` | `list_dir`, `read_file`, `search` | 1 | none |
+| `fs` | `list_dir`, `read_file` (text, `.docx`, `.xlsx`; ADR-0017), `search` | 1 | none |
+| `fs` | `list_drives` (letter, name, kind, size, free; network drives never touched; ADR-0017) | 1 | none |
+| `media` | `inspect` (length, format, streams, tags of an audio/video file; ADR-0017) | 1 | none |
+| `media` | `transcribe` (speech → text with Truly's own recognizer; background job, result posted in chat, saved in `workspace/transcripts/`; ADR-0017) | 1 | none† |
+| `media` | `jobs` (transcriptions running or finished) | 1 | none |
+| `music` | `new_song` (a Spark Catcher `.musicality.json` song file: title, lyrics split into sections, key, tempo, genre; ADR-0017) | 2 | reversible (new file, never overwrites) |
 | `fs` | `write_file` (new), `append_file`, `move_to_trash` | 2 | reversible |
 | `fs` | `delete_permanent`, `overwrite_file` | 3 | irreversible |
 | `proc` | `run_script` (allow-listed interpreters, in sandbox) | 2 | reversible* |
@@ -67,6 +72,8 @@ executor: inprocess
 | `jason` | `persona.edit` (living persona only, gated by L5 `PersonaGate`) | 2 | reversible (every version kept) |
 | `jason` | `voice.edit` (his own voice: reply / session / always; refused if Ian locked it or it imitates a real person; ADR-0014) | 2 | reversible (every version kept) |
 | `jason` | `persona.edit_core`, edit hard rules | 4 | Ian only |
+
+† `media.transcribe` writes only into Truly's own `workspace/transcripts/`, never into Ian's folders, so it's classed as look-only and may read the read-only drives (ADR-0017 §4).
 
 \* `run_script` is "reversible" only because it runs in a sandbox with a scratch workspace; its effects on the real filesystem are gated by `fs` permissions.
 
@@ -96,6 +103,11 @@ tool.completed        { tool_request_id, ok, duration_ms, output_summary, artifa
 tool.failed           { tool_request_id, error_class, message, retryable }
 tool.timeout          { tool_request_id, after_ms }
 tool.audit            { tool_request_id, record_hash }         (always; immutable)
+
+media.transcribe.started   { job_id, file, audio_s }                       (ADR-0017; the job outlives the tool call)
+media.transcribe.progress  { job_id, done_s, audio_s }                     (about every 10%, at most once a minute of audio)
+media.transcribe.completed { job_id, file, transcript, words, audio_s, duration_ms }
+media.transcribe.failed    { job_id, file, reason }                        (reason "cancelled" when stopped)
 ```
 
 ## 7. Failure modes and degradation

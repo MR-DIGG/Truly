@@ -2,6 +2,16 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-04
+
+- **Truly reads drives, transcribes recordings and starts songs (ADR-0017).** Ian: "I need her to be able to read folders and find drives and read data, transcribe, setup music etc."
+  - **Look-only drives:** new policy scope `scopes.paths.read` (default `?:/**`, every local drive; older policies get it too). Tier-1 tools with no side effects run there without asking; changes still ask. Network drives are refused everywhere (L7 `odd_path`, the sandbox). The sandbox can read the same scope.
+  - **New capabilities:** `fs.list_drives`, `media.inspect`, `media.transcribe` (background job on Truly's own Nemotron recognizer + Silero VAD; posts the transcript in chat; saved in `workspace/transcripts/`), `media.jobs`, `music.new_song` (Spark Catcher `.musicality.json`, checked against its parser). `fs.read_file` reads `.docx` and `.xlsx`.
+  - **Media:** WAV (PCM 8–32-bit, float, extensible, any rate) read natively; other formats through ffmpeg, only ever given a local `file:` input. New optional installer **stage 5** (ffmpeg 9.1 essentials, SHA-256 pinned), asked before stage 4.
+  - **New events:** `media.transcribe.started`, `.progress`, `.completed`, `.failed`. The chat channel gains a `notice` message (shown like a reminder).
+  - **Prompts:** base v8 (what she can do now), act v2 (transcripts may finish later; recording → song). Router sends "transcribe…", "what drives…", "start a song…" to the tool path. Places list adds Music, Videos, transcripts and other drives.
+  - 171 tests (29 new in `tests/test_media.py`).
+
 ## 2026-12-02
 
 - **Jason is now Truly (she/her), and the dashboard is high contrast (ADR-0016).** Ian: "Jason is no more, Truly is our new assistant and she is great. I'm thinking something more high contrast."

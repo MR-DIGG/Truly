@@ -1,5 +1,13 @@
 # Remainder — where Jason stands
 
+*Updated 2026-12-04.* **Truly can read your drives, transcribe recordings and start songs (ADR-0017).**
+- **Drives:** ask "what drives do I have?" She finds every drive (C:, your archive drives, a plugged-in recorder or card) and can look at anything on them without asking. Changing anything outside your main folders still asks. Network drives are off limits.
+- **Documents and data:** she reads Word (.docx) and Excel (.xlsx) files now, not just text. Not PDFs yet.
+- **Recordings:** "what's in this file?" gives length, format, tracks and tags. "Transcribe the recording on my desktop" turns speech into text (English). Short ones come straight back; long ones run in the background and she posts the transcript in the chat when it's done. Transcripts are saved in `workspace/transcripts/`.
+- **Songs:** "start a song called Island Light in A minor at 92 BPM" (with lyrics if you like) makes a Spark Catcher song file in `Music/Spark Catcher`. Open it in Spark Catcher with Open. "Turn my voice memo into a song" transcribes it and puts the words in as lyrics.
+- **Optional: ffmpeg.** She reads WAV files on her own (your TP-7's files included). For MP3, M4A, video and the rest, run `install-jason.cmd` and say yes to stage 5 (a 120 MB download).
+- To keep her off a drive, edit `config/policy.toml`: `read = ["E:/**", "K:/**"]` for only those, or `read = []` for none.
+
 *Updated 2026-10-22, late.* **Jason now owns his voice (ADR-0014).**
 - **He changes it himself.** Ask "can you talk with a British accent?", "go deeper", or "whisper this one". He switches mid-reply and keeps talking in the new voice. Permanent changes are saved and listed in the Voice tab, where you can revert any of them.
 - **He acts, a little.** He can mark how a line should land (dry, warm, quieter) and drop in a real laugh or sigh. You never see the marks; the voice performs them.
@@ -59,11 +67,11 @@ Scripts run in a sandbox:
 ## Not yet
 
 - **Can't see the screen or click and type in apps.** Seeing needs a vision model; clicking is Phase 5.
-- **Can't read Word or PDF files yet,** only text.
+- **Can't read PDF files yet.** Text, Word and Excel work.
 - **Dashboard view for persona history.** Edits already show in the trace.
 - **A global hotkey for the kill switch.** The dashboard button and `kill-jason.cmd` work today.
 
 ## Next
 
 - **Phase 4b, rest:** "mm-hm" while you talk and "one sec" while he thinks; a blind listening test of the voices with you; tune the presets to your taste once you've tried the GPU voice.
-- **Phase 3b:** long-term memory of facts about you, and reading Word and PDF files.
+- **Phase 3b:** long-term memory of facts about you, and reading PDF files.
