@@ -1,0 +1,55 @@
+# Example connection file for Truly (contract version 1). See ../connecting-an-app-to-truly.md.
+# Replace the secret with a random one made when your app is installed.
+truly_connection = 1
+
+id = "spark_catcher"
+name = "Spark Catcher"
+description = "Catches quick ideas so Ian can find them later."
+maker = "Example"
+version = "1.0.0"
+secret = "REPLACE-ME-with-32-random-letters-and-digits"
+uses_internet = false
+
+[reach]
+kind = "http"
+url = "http://127.0.0.1:7420"
+
+[[actions]]
+name = "capture_idea"
+description = "Save a new idea."
+effect = "make"
+timeout_s = 10
+[actions.args.text]
+type = "text"
+required = true
+help = "the idea in one sentence"
+[actions.args.tags]
+type = "text"
+required = false
+help = "comma-separated tags, like 'lamp, garden'"
+
+[[actions]]
+name = "find_ideas"
+description = "Find saved ideas by words in them. Returns the newest 20."
+effect = "look"
+[actions.args.words]
+type = "text"
+required = false
+help = "words to look for; leave out for the newest ideas"
+
+[[actions]]
+name = "retag_idea"
+description = "Replace an idea's tags."
+effect = "change"
+[actions.args.id]
+type = "number"
+required = true
+help = "the idea's number, from find_ideas"
+[actions.args.tags]
+type = "text"
+required = true
+help = "the new comma-separated tags"
+
+[[notices]]
+name = "idea_due"
+description = "An idea Ian scheduled for today is due."
