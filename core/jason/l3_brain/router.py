@@ -16,8 +16,10 @@ DELIBERATE_WORDS = re.compile(
     r"write (me )?(a|an) (plan|outline|spec|essay|story|summary|letter|email))\b", re.I)
 TOOLISH = re.compile(
     r"\b(open|read|list|find|search|delete|move|rename|copy|write to|save|run|launch|create a file|edit the file|look in|"
-    r"what('|’)?s in|show me|trash|bin)\b.{0,40}(file|folder|directory|readme|document|app|program|script|desktop|downloads|"
+    r"what('|’)?s in|show me|trash|bin|recycle|tidy|clean up|remove|empty)\b.{0,40}(file|folder|directory|readme|document|app|program|script|desktop|downloads|"
     r"documents|pictures|\.\w{2,4}\b)|"
+    r"\b(new|usb|external|plugged|which) drives?\b|\bdrives? (are|is) (plugged|connected)|\bundo (that|it|the|my|your)\b|"
+    r"\bwhat (did you|have you) change\b|\bnew folder\b|"
     r"\b(remind me|set (a|an|me a) (timer|reminder|alarm)|timer for|wake me|my reminders|cancel (the|my) reminder)\b|"
     r"\b(open|launch|start|pull up) (up )?(notepad|calc|calculator|explorer|file explorer|paint|mspaint|settings|task manager|"
     r"wordpad|snipping tool)\b", re.I)
@@ -58,8 +60,12 @@ def heuristic(p: Percept) -> Route:
     return Route("factual_q", "fast", 0.55, "no strong signal")
 
 
-def route(p: Percept, model_call=None, timeout_s: float = 1.2) -> Route:
-    """model_call(system_suffix, user) -> text, used only when heuristics are under 0.6 confident."""
+def route(p: Percept, model_call=None, timeout_s: float = 1.2, app_names: list[str] | None = None) -> Route:
+    """model_call(system_suffix, user) -> text, used only when heuristics are under 0.6 confident.
+    app_names: Ian's connected apps (ADR-0018); naming one means a tool request."""
+    low = p.text.lower()
+    if app_names and any(n and n.lower() in low for n in app_names):
+        return Route("task_tool", "deliberate", 0.85, "mentions a connected app")
     r = heuristic(p)
     if r.confidence >= 0.6 or model_call is None:
         return r

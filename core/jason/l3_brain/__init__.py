@@ -23,7 +23,7 @@ from jason.l0_runtime.ids import ulid
 from jason.l0_runtime.models import ModelResult, ModelUnavailable, parse_json
 from jason.l1_perception import Percept
 from jason.l2_memory import Context, Memory
-from jason.l4_action import INTERNAL, REGISTRY, Actions, catalog_for_prompt
+from jason.l4_action import Actions
 from jason.l5_expression.persona import PersonaGate, PersonaStore, core_persona
 from jason.l5_expression.markup import strip_markup
 from jason.l5_expression.shaper import StreamShaper, shape, split_sentences
@@ -50,10 +50,13 @@ PERSONA_JUDGE_SCHEMA = {"type": "object", "properties": {"contradicts": {"type":
                         "required": ["contradicts"]}
 
 ESCALATE = re.compile(r'^\s*<escalate(?:\s+reason="([^"]*)")?\s*/?>', re.I)
-ACT_TOOLS = sorted(n for n in REGISTRY if n not in INTERNAL)
-ACT_SCHEMA = {"type": "object", "properties": {
-    "thought": {"type": "string"}, "tool": {"type": "string", "enum": ACT_TOOLS + ["done"]},
-    "args": {"type": "object"}, "notes": {"type": "string"}}, "required": ["thought", "tool", "args", "notes"]}
+
+
+def act_schema(tools: list[str]) -> dict:
+    """The ACT reply shape. Built per step: connected apps come and go (ADR-0018)."""
+    return {"type": "object", "properties": {
+        "thought": {"type": "string"}, "tool": {"type": "string", "enum": tools + ["done"]},
+        "args": {"type": "object"}, "notes": {"type": "string"}}, "required": ["thought", "tool", "args", "notes"]}
 MAX_TOOLS_PER_STEP = 6
 RESULT_CHARS = 6000        # one tool result as the model sees it
 OLD_RESULT_CHARS = 600     # earlier results are shortened so the context stays small
@@ -350,7 +353,10 @@ class Brain:
         span = ulid()
         rt0 = time.perf_counter()
         wait_ms = float(self.gov.policy.get("escalation", {}).get("router_model_ms", 0) or 0)
-        r: Route = route(p, model_call=self._router_call if wait_ms > 0 else None, timeout_s=wait_ms / 1000)
+        conns = self.actions.connections
+        apps = [c["name"] for c in conns.listing()["apps"] if c["state"] == "on"] if conns is not None else []
+        r: Route = route(p, model_call=self._router_call if wait_ms > 0 else None, timeout_s=wait_ms / 1000,
+                         app_names=apps)
         always = self.gov.policy.get("escalation", {}).get("always_deliberate", [])
         if r.request_class in always and r.path == "fast":
             r.path, r.reason = "deliberate", r.reason + "; policy: always deliberate"
@@ -645,18 +651,22 @@ class Brain:
 
     # ---------------------------------------------------------------- ACT (tools)
     def _places(self) -> str:
+        """Where she may work (ADR-0017): the places in effect, plus drives. Paths are what the tools take."""
         home = Path.home()
-        rows = [("Home", home), ("Documents", home / "Documents"), ("Desktop", home / "Desktop"),
-                ("Downloads", home / "Downloads"), ("Pictures", home / "Pictures"),
-                ("Truly's project folder (read-only to you)", self.root),
-                ("Your workspace (yours to write in)", self.root / "workspace")]
-        return "\n".join(f"- {name}: {str(path).replace(chr(92), '/')}" for name, path in rows)
+        rows = [f"- Home: {str(home).replace(chr(92), '/')}"]
+        words = {"look": "look only", "change": "look and change", "off": "OFF: never"}
+        for p in self.gov.places.listing():
+            rows.append(f"- {p['path']}: {words.get(p['level'], p['level'])}")
+        rows.append("- Anywhere else: you must ask first (the tool asks Ian for you). Removing anything always asks.")
+        rows.append("- Your own app folder is look only, except its workspace (yours for scratch work).")
+        return "\n".join(rows)
 
     def _act_step(self, p, ctx, s, plan_txt, notes, rid, thread, root, span, t0, st) -> tuple[str, float, int]:
         """One plan step as a tool loop (ADR-0011 §1). Returns (notes for the draft, model ms, tools used)."""
         system, version = self.system("act", plan=plan_txt, notes="\n".join(notes) or "(none yet)", step_id=s["id"],
-                                      goal=s["goal"], done_when=s["done_when"], tools=catalog_for_prompt(),
+                                      goal=s["goal"], done_when=s["done_when"], tools=self.actions.catalog_for_prompt(),
                                       places=self._places())
+        schema = act_schema(self.actions.tool_names())
         base_msgs = self.messages(system, ctx, p.text)
         turns: list[dict] = []
         log: list[str] = []
@@ -667,7 +677,7 @@ class Brain:
                 if old["role"] == "user" and len(old["content"]) > OLD_RESULT_CHARS:
                     old["content"] = old["content"][:OLD_RESULT_CHARS] + "\n…(shortened)"
             res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id=s["id"],
-                             messages=base_msgs + turns, version=version, json_schema=ACT_SCHEMA,
+                             messages=base_msgs + turns, version=version, json_schema=schema,
                              max_tokens=900, temperature=0.2)
             st["tokens"] += res.input_tokens + res.output_tokens
             total_ms += res.duration_ms
@@ -680,9 +690,11 @@ class Brain:
                     st["flags"].append("tool_limit")
                 return ("\n".join(log + [note]).strip() or "(no notes)"), total_ms, used
             args = a.get("args") if isinstance(a.get("args"), dict) else {}
-            words = {"fs.list_dir": "looking in", "fs.read_file": "reading", "fs.search": "searching",
-                     "fs.write_file": "writing", "fs.overwrite_file": "updating", "fs.move_to_trash": "binning",
-                     "app.open": "opening", "proc.run_script": "running a script", "clock.set_reminder": "setting a reminder"}
+            words = {"fs.list": "looking in", "fs.read": "reading", "fs.search": "searching", "fs.info": "checking",
+                     "fs.create_file": "writing", "fs.edit_file": "updating", "fs.recycle": "binning",
+                     "fs.move": "moving", "fs.rename": "renaming", "fs.copy": "copying", "fs.new_folder": "making",
+                     "fs.remove_empty_folder": "tidying", "fs.undo": "undoing", "fs.list_drives": "checking drives",
+                     "pc.open": "opening", "clock.set_reminder": "setting a reminder"}
             target = args.get("path") or args.get("folder") or args.get("target") or ""
             self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "act", "tool": tool,
                                    "text": f"{words.get(tool, tool)} {Path(str(target)).name if target else ''}".strip()})
@@ -704,7 +716,8 @@ class Brain:
         """L4 needs a yes/no: show it in the chat and on the dashboard (permissions-model.md §4)."""
         thread = info.get("thread_id") or "main"
         self.hub.send(thread, {"type": "ask", "request_id": info.get("request_id"), "tool_request_id": tid,
-                               "prompt": info["prompt"], "options": info["options"]})
+                               "prompt": info["prompt"], "options": info["options"],
+                               "always_words": info.get("always_words", "")})
         self.hub.send(thread, {"type": "status", "request_id": info.get("request_id"), "stage": "waiting",
                                "text": "waiting for you"})
 

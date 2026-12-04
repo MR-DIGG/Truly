@@ -5,9 +5,15 @@ GET  /v1/stream   ?thread_id=main                        → SSE: user / status 
 GET  /v1/history  ?thread_id=main&limit=50
 GET  /v1/status                                          → models, brain state, what's missing
 POST /v1/cancel                                          → stop the request in progress
-POST /v1/answer   {"tool_request_id"?, "answer": once|session|standing|deny}   → answer a permission question
-GET  /v1/tools                                           → catalog, grants, pending questions, reminders, recent actions
-POST /v1/grants/revoke    {"capability", "scope"}
+POST /v1/answer   {"tool_request_id"?, "answer": once|always|deny}   → answer a permission question
+GET  /v1/tools                                           → places, drives, connections, changes, reminders, catalog…
+POST /v1/places           {"path", "level": look|change|off|none}   (ADR-0017; none = back to the default)
+POST /v1/apps             {"app", "allowed"}              apps she may open without asking
+POST /v1/changes/undo     {"id"?}                         undo one of her changes (through L4, like she would)
+POST /v1/connections/set  {"id", "on"}                    turn a connected app on or off (ADR-0018)
+POST /v1/connections/rule {"id", "action", "rule": ask|always|default}
+POST /v1/connections/rescan                               look for new connection files now
+POST /v1/connections/<id>/notice  {"name", "message"}     an app telling Truly something; header X-Truly-Secret
 POST /v1/reminders/cancel {"id"}
 
 GET  /v1/voice    (WebSocket)  mic audio in, Jason's voice out (ADR-0012)
@@ -18,7 +24,7 @@ POST /v1/voice/lock    {"locked"}        → whether Jason may change his voice
 POST /v1/voice/revert  {"version"}       → back to one of Jason's earlier voices (0 = home)
 POST /v1/voice/set     {"scope", "description"} → change the current voice now, like Jason would
 
-While Jason is waiting on a permission question, typing "yes", "no", "always" or "for this session" answers it.
+While Truly is waiting on a permission question, typing "yes", "no" or "always" answers it.
 
 Loopback only (ADR-0009). Every request passes the local guard (ADR-0013 §1): the Host must be this PC, a
 browser POST or WebSocket must come from the dashboard, and POST bodies must be JSON. CORS allows only the dashboard.
@@ -38,7 +44,6 @@ ALLOWED_ORIGINS = localguard.dashboard_origins()
 YES = re.compile(r"^\s*(y|yes|yeah|yep|yup|sure|ok|okay|go ahead|go for it|do it|allow( it)?|fine|please do|approved?)\b", re.I)
 NO = re.compile(r"^\s*(n|no|nope|nah|don'?t|do not|stop|deny|cancel|never mind|nevermind)\b", re.I)
 ALWAYS = re.compile(r"\balways\b|\bfrom now on\b|\bdon'?t ask (me )?again\b", re.I)
-SESSION = re.compile(r"\b(for )?(this|the) session\b|\bfor now\b|\buntil (you )?restart", re.I)
 
 
 def typed_answer(text: str) -> str | None:
@@ -49,9 +54,7 @@ def typed_answer(text: str) -> str | None:
     if NO.match(t):
         return "deny"
     if ALWAYS.search(t) and not NO.match(t):
-        return "standing"
-    if SESSION.search(t):
-        return "session"
+        return "always"
     if YES.match(t):
         return "once"
     return None
@@ -70,7 +73,7 @@ def _int(value, default: int, lo: int, hi: int) -> int:
 
 
 def make_server(host: str, port: int, *, perception, brain, hub, memory, status_fn, actions=None, gov=None,
-                reminders=None, voice=None, dashboard_port: int = localguard.DASHBOARD_PORT) -> ChannelServer:
+                reminders=None, voice=None, drives=None, connections=None, dashboard_port: int = localguard.DASHBOARD_PORT) -> ChannelServer:
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("the chat channel must bind to loopback only (ADR-0009)")
     origins = localguard.dashboard_origins(dashboard_port)
@@ -172,18 +175,69 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
             if u.path == "/v1/answer":
                 ok = answer(body.get("tool_request_id"), str(body.get("answer", "")))
                 return self._json({"ok": ok}, 200 if ok else 409)
-            if u.path == "/v1/grants/revoke" and gov is not None:
-                cap, scope = str(body.get("capability", "")), str(body.get("scope", ""))
-                ok = gov.grants.revoke(cap, scope)
-                if ok:
-                    gov.audit.append({"kind": "revoke", "capability": cap, "scope": scope, "actor": "ian"})
-                    brain.bus.publish("policy.grant.revoked", {"capability": cap, "scope": scope, "actor": "ian"})
-                return self._json({"ok": ok}, 200 if ok else 404)
+            if u.path.startswith("/v1/connections/") and u.path.endswith("/notice"):
+                if connections is None:
+                    return self._json({"ok": False, "error": "connections are off"}, 409)
+                cid = u.path[len("/v1/connections/"):-len("/notice")]
+                code, reply = connections.notice(cid, self.headers.get("X-Truly-Secret", ""), body)
+                return self._json(reply, code)
+            if u.path in ("/v1/places", "/v1/apps", "/v1/changes/undo") or u.path.startswith("/v1/connections/"):
+                return self._settings(u.path, body)
             if u.path.startswith("/v1/voice/") and u.path != "/v1/voice/status":
                 return self._voice_post(u.path.rsplit("/", 1)[1], body)
             if u.path == "/v1/reminders/cancel" and reminders is not None:
                 r = reminders.cancel(str(body.get("id", "")))
                 return self._json({"ok": bool(r)}, 200 if r else 404)
+            return self._json({"error": "unknown endpoint"}, 404)
+
+        def _settings(self, path: str, body: dict):
+            """Ian's own choices from the Tools tab (ADR-0017, ADR-0018). Each is audited and evented."""
+            try:
+                if path == "/v1/places" and gov is not None:
+                    level = str(body.get("level", ""))
+                    e = gov.places.set(str(body.get("path", "")), level)
+                    gov.audit.append({"kind": "place", "place": e["path"], "level": level, "actor": "ian"})
+                    brain.bus.publish("policy.place.changed", {"place": e["path"], "level": level, "actor": "ian",
+                                                               "summary": f"Ian set {e['path']} to {level}"[:140]})
+                    return self._json({"ok": True, "place": e})
+                if path == "/v1/apps" and gov is not None:
+                    app, allowed = str(body.get("app", "")).strip().lower(), bool(body.get("allowed", True))
+                    if not app or any(c in app for c in "/\\"):
+                        return self._json({"error": "give an app name like notepad"}, 400)
+                    gov.places.allow_app(app, allowed)
+                    level = "open" if allowed else "none"
+                    gov.audit.append({"kind": "place", "place": "app:" + app, "level": level, "actor": "ian"})
+                    brain.bus.publish("policy.place.changed", {"place": "app:" + app, "level": level, "actor": "ian",
+                                                               "summary": f"Ian set app {app} to {level}"[:140]})
+                    return self._json({"ok": True})
+                if path == "/v1/changes/undo" and actions is not None:
+                    args = {"change_id": str(body["id"])} if body.get("id") else {}
+                    import threading
+                    from jason.l0_runtime.ids import ulid
+                    threading.Thread(target=lambda: actions.invoke(
+                        "fs.undo", args, goal="Ian pressed Undo in the Tools tab", request_id="ian-" + ulid(),
+                        thread_id="main", step_id="tools-tab", step_span=ulid()), daemon=True).start()
+                    return self._json({"ok": True}, 202)
+                if connections is not None:
+                    if path == "/v1/connections/rescan":
+                        connections.scan()
+                        return self._json({"ok": True, **connections.listing()})
+                    cid = str(body.get("id", ""))
+                    if path == "/v1/connections/set":
+                        c = connections.set_enabled(cid, bool(body.get("on")))
+                        gov and gov.audit.append({"kind": "connection", "connection": cid, "state": c.state,
+                                                  "actor": "ian", "manifest": c.hash})
+                        return self._json({"ok": True, "state": c.state})
+                    if path == "/v1/connections/rule":
+                        action, rule = str(body.get("action", "")), str(body.get("rule", ""))
+                        connections.set_rule(cid, action, rule)
+                        gov and gov.audit.append({"kind": "connection", "connection": cid, "action": action,
+                                                  "rule": rule, "actor": "ian"})
+                        return self._json({"ok": True})
+            except KeyError:
+                return self._json({"error": "not found"}, 404)
+            except (ValueError, OSError) as exc:
+                return self._json({"error": str(exc)}, 400)
             return self._json({"error": "unknown endpoint"}, 404)
 
         def _voice_post(self, what: str, body: dict):
@@ -280,17 +334,25 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
         return True
 
     def tools_view() -> dict:
-        from jason.l4_action import INTERNAL, REGISTRY
-        pol = gov.policy if gov is not None else {}
-        default_max = int(pol.get("tiers", {}).get("default_max", 2))
-        confirm = set(pol.get("escalation", {}).get("always_confirm_capabilities", []))
-        catalog = [{"name": c.name, "tier": c.tier, "side_effects": c.side_effects, "description": c.description,
-                    "asks": c.tier > default_max or c.name in confirm}  # inside the allowed folders
-                   for c in REGISTRY.values() if c.name not in INTERNAL]
+        from jason.l4_action import EFFECT_WORDS, INTERNAL
+        reg = actions.registry() if actions is not None else {}
+        catalog = [{"name": c.name, "effect": c.effect, "effect_words": EFFECT_WORDS.get(c.effect, c.effect),
+                    "description": c.description, "source": c.source}
+                   for c in reg.values() if c.name not in INTERNAL]
+        drive_list = []
+        if drives is not None and gov is not None:
+            for d in drives.current():
+                lvl, _ = gov.places.level_of(d["path"])
+                drive_list.append({**d, "level": lvl or "ask"})
         return {
+            "places": gov.places.listing() if gov is not None else [],
+            "apps": gov.places.app_listing() if gov is not None else [],
+            "drives": drive_list,
+            "connections": connections.listing() if connections is not None else {"apps": [], "problems": []},
+            "changes": actions.journal.recent(20) if actions is not None else [],
             "catalog": catalog,
-            "grants": gov.grants.listing() if gov is not None else [],
-            "pending": actions.asks.pending() if actions is not None else [],
+            "pending": [{k: v for k, v in p.items() if k != "offer"} for p in actions.asks.pending()]
+            if actions is not None else [],
             "reminders": {"upcoming": reminders.upcoming(), "recent": reminders.recent(8)} if reminders is not None else
             {"upcoming": [], "recent": []},
             "recent_actions": gov.audit.tail(40) if gov is not None else [],

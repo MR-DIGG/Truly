@@ -1,8 +1,8 @@
 # PyInstaller recipe for Truly.exe (one file, console window, Truly icon).
 #     pip install pyinstaller==6.16.0
 #     pyinstaller packaging/truly.spec --distpath dist --workpath build
-# Bundles: the core and dashboard code, the brain prompts, the built dashboard (HTML/JS/CSS), the script
-# sandbox and GPU-voice worker scripts (they run as separate processes, so they ship as .py files), the core
+# Bundles: the core and dashboard code, the brain prompts, the built dashboard (HTML/JS/CSS), the
+# GPU-voice worker script (it runs as a separate process, so it ships as a .py file), the core
 # persona (voice-contract.md), default config + living persona (written to the app folder on first run only),
 # and the icon. Models, runtimes and data stay in the app folder (ADR-0009).
 import sys
@@ -33,7 +33,6 @@ hidden += collect_submodules("jason") + collect_submodules("jason_observe")
 J = ROOT / "core" / "jason"
 datas = [
     (str(J / "l3_brain" / "prompts"), "jason/l3_brain/prompts"),
-    (str(J / "l4_action" / "sandbox_boot.py"), "jason/l4_action"),
     (str(J / "voice" / "qwen_worker.py"), "jason/voice"),
     (str(ROOT / "observe" / "jason_observe" / "static"), "jason_observe/static"),
     (str(ROOT / "docs" / "02-layers" / "voice-contract.md"), "docs/02-layers"),

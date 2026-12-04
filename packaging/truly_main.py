@@ -57,14 +57,36 @@ def say(msg: str) -> None:
     print(msg, flush=True)
 
 
+def _toml_version(path: Path) -> int:
+    import tomllib
+    try:
+        return int(tomllib.loads(path.read_text(encoding="utf-8")).get("version", 0))
+    except (OSError, ValueError):
+        return 0
+
+
 def seed_defaults() -> list[str]:
+    """Write missing defaults. A policy.toml older than the bundled one is replaced (its rules changed shape,
+    ADR-0017); the old file is moved to old-source/config-backups/, never deleted."""
     written = []
     for rel, src in DEFAULTS.items():
         dest, source = ROOT / rel, BUNDLE / src
-        if not dest.exists() and source.exists():
+        if not source.exists():
+            continue
+        if dest.exists() and rel == "config/policy.toml" and _toml_version(dest) < _toml_version(source):
+            keep = ROOT / "old-source" / "config-backups" / f"policy-v{_toml_version(dest)}.toml"
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            n = 1
+            while keep.exists():
+                n += 1
+                keep = keep.with_name(f"policy-v{_toml_version(dest)}-{n}.toml")
+            shutil.move(str(dest), str(keep))
+            written.append(f"{rel} (the old one is in old-source/config-backups)")
+        if not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
-            written.append(rel)
+            if rel not in " ".join(written):
+                written.append(rel)
     return written
 
 
@@ -178,7 +200,6 @@ def selfcheck() -> int:
     say(f"Truly {version()} on Python {sys.version.split()[0]}")
     say(f"app folder: {ROOT}")
     import jason.l3_brain as brain
-    import jason.l4_action.sandbox as sandbox
     import jason_observe.api as api
     from jason.l0_runtime.config import load
     from jason.l5_expression.persona import core_persona
@@ -187,7 +208,6 @@ def selfcheck() -> int:
         "brain prompts": brain.PROMPTS / "base.md",
         "dashboard": api.STATIC / "index.html",
         "dashboard script": api.STATIC / "js" / "main.js",
-        "script sandbox": sandbox.BOOT,
         "GPU voice worker": Path(qwen.__file__).with_name("qwen_worker.py"),
     }
     for label, path in checks.items():
