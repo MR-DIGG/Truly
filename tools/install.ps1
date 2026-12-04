@@ -3,10 +3,12 @@
 #   Stage 2: Truly's brain (Phase 2)    -> runtime\llama.cpp + models\llm + models\router
 #   Stage 3: Truly's voice (Phase 4)    -> runtime\pylib (sherpa-onnx) + models\voice
 #   Stage 4: GPU voice (optional)       -> runtime\voicegpu (PyTorch CUDA + qwen-tts) + models\voice\tts\qwen3-tts-voicedesign
+#   Stage 5: ffmpeg (optional)          -> runtime\ffmpeg (ffmpeg.exe + ffprobe.exe for media files; ADR-0017). Asked before stage 4.
 # Every download is checked against a published SHA-256 before it's used:
 #   llama.cpp: pinned below from GitHub's release metadata (build b11803)
 #   models:    read from Hugging Face's file metadata at download time
 #   voice:     pinned below from PyPI and GitHub release metadata (ADR-0012, ADR-0014)
+#   ffmpeg:    pinned below (the release zip's SHA-256)
 #   GPU voice: pip checks every wheel against the hash its index publishes; the model files are checked against
 #              Hugging Face's metadata (SHA-256 for large files, git blob SHA-1 for small ones)
 # Nothing is installed outside this folder.
@@ -75,6 +77,11 @@ $QwenPkgs = @("qwen-tts==0.1.1", "transformers==4.57.3", "accelerate==1.12.0", "
               "onnxruntime", "einops", "numpy<2.3")
 $QwenRepo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 $QwenDir = "models\voice\tts\qwen3-tts-12hz-1.7b-voicedesign"
+
+# ---- stage 5: ffmpeg (ADR-0017). Gyan's essentials build from its GitHub release; SHA-256 measured 2026-12-04.
+$Ffmpeg = @{ Name = "ffmpeg-9.1-essentials_build.zip"; Bytes = 119467219;
+             Url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip";
+             Sha = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd" }
 
 function Say($msg, $color = "Gray") { Write-Host $msg -ForegroundColor $color }
 
@@ -335,6 +342,40 @@ dir = "models/voice/tts/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 Say ""
 Say "Truly's voice is installed." "Green"
 }  # end stage 3
+
+# =========================================================== stage 5 (optional): ffmpeg (ADR-0017)
+# Runs before stage 4 because stage 4 ends the script on every path. Independent of it.
+$FfDir = Join-Path $Runtime "ffmpeg"
+if (Test-Path (Join-Path $FfDir "ffprobe.exe")) {
+  Say "Stage 5: ffmpeg is installed (runtime\ffmpeg). Delete that folder to reinstall." "DarkGray"
+} else {
+  Say ""
+  Say "Stage 5 (optional): ffmpeg, so Truly can look inside and transcribe any audio or video file." "White"
+  Say "Without it she reads WAV recordings only. Download: $([math]::Round($Ffmpeg.Bytes / 1MB)) MB, about 220 MB on disk."
+  $ffAnswer = "n"
+  if (((Free-GB) - 0.4) -lt 15) { Say "Skipping: less than 15 GB would be left free." "Yellow" }
+  else { $ffAnswer = Read-Host "Install ffmpeg? [Y/n]" }
+  if ($ffAnswer -and $ffAnswer -notmatch '^[Yy]') {
+    Say "Skipped. Run this again any time to add it."
+  } else {
+    $ffZip = Join-Path $Runtime $Ffmpeg.Name
+    Say "Downloading $($Ffmpeg.Name)"
+    Get-File $Ffmpeg.Url $ffZip
+    Assert-Sha $ffZip $Ffmpeg.Sha
+    $ffTmp = Join-Path $Runtime "_ffmpeg"
+    if (Test-Path $ffTmp) { Remove-Item $ffTmp -Recurse -Force }
+    Expand-Archive -Path $ffZip -DestinationPath $ffTmp -Force
+    New-Item -ItemType Directory -Force -Path $FfDir | Out-Null
+    $ffBin = (Get-ChildItem $ffTmp -Recurse -Filter "ffprobe.exe" | Select-Object -First 1).DirectoryName
+    Copy-Item (Join-Path $ffBin "ffmpeg.exe") $FfDir -Force
+    Copy-Item (Join-Path $ffBin "ffprobe.exe") $FfDir -Force
+    $ffLicense = Get-ChildItem $ffTmp -Recurse -Filter "LICENSE*" | Select-Object -First 1
+    if ($ffLicense) { Copy-Item $ffLicense.FullName $FfDir -Force }
+    Remove-Item $ffTmp -Recurse -Force
+    Remove-Item $ffZip
+    Say "ffmpeg is installed." "Green"
+  }
+}
 
 # =========================================================== stage 4 (optional): GPU voice
 $VgDir = Join-Path $Runtime "voicegpu"
