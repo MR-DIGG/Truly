@@ -1,7 +1,8 @@
-"""L7 Governance (L7 spec), Phase 2 scope: policy snapshot, permission decisions, hash-chained audit log.
+"""L7 Governance (L7 spec; ADR-0017): policy snapshot, places, permission decisions, hash-chained audit log.
 
-The decision procedure follows permissions-model.md §3. Phase 2 has exactly one capability
-(jason.persona.edit, tier 2), so most of the procedure is exercised by tests rather than by use.
+Permissions are about *places* (permissions-model.md v2): a place is a folder or drive with a level,
+off / look / change. The most specific place that covers a path decides. Anything outside every place,
+and anything that removes something, asks Ian first.
 """
 from __future__ import annotations
 
@@ -24,13 +25,17 @@ def load_policy(root: Path) -> dict:
     return data
 
 
+LEVELS = ("off", "look", "change")
+EFFECTS = ("look", "make", "change", "remove")   # what an action does (ADR-0017 §2)
+
+
 @dataclass
 class Decision:
-    decision: str        # allow | deny | ask
-    rule: str
-    reason: str
-    tier_granted: int
-    grant_type: str | None = None
+    decision: str              # allow | deny | ask
+    rule: str                  # which step of the procedure fired
+    reason: str                # plain words
+    grant_type: str = "place"  # place | built_in | connection | always | once
+    offer: dict | None = None  # what answering "always" would add (None: "always" isn't offered)
 
 
 def canon(path: str | Path, root: Path | None = None) -> str:
@@ -84,68 +89,87 @@ def path_matches(path: str, patterns: list[str], root: Path) -> bool:
     return False
 
 
-class Grants:
-    """Permission grants (permissions-model.md §3 steps 6-8). Standing grants persist in data/grants.json;
-    session grants last until restart; once grants are consumed on use. Exact (capability, scope) match."""
+def _norm(path: str) -> str:
+    return path.replace("\\", "/").rstrip("/").lower() or "/"
 
-    def __init__(self, path: Path):
+
+def covers(place: str, path: str) -> bool:
+    """A place covers itself and everything under it (case-insensitive, like Windows)."""
+    pl, pa = _norm(place), _norm(path)
+    if pl.endswith(":"):              # a drive root, "e:"
+        return pa == pl or pa.startswith(pl + "/")
+    return pa == pl or pa.startswith(pl.rstrip("/") + "/")
+
+
+class Places:
+    """Where Truly may work (ADR-0017 §1). Defaults come from policy.toml [places]; Ian's changes live in
+    data/places.json as a list of {path, level} that override the defaults for the same path, plus app names
+    she may open without asking. The most specific place covering a path decides its level."""
+
+    def __init__(self, path: Path, defaults: dict, root: Path):
         self.path = Path(path)
+        self.root = Path(root)
         self._lock = threading.Lock()
-        self.session: list[dict] = []
-        self.once: list[dict] = []
+        self.defaults: list[dict] = []
+        for level in ("look", "change", "off"):
+            for raw in defaults.get(level, []):
+                self.defaults.append({"path": canon(expand_pattern(raw, root)), "level": level, "by": "default"})
+        self.default_apps = [a.lower() for a in defaults.get("apps", [])]
+        self.mine: list[dict] = []
+        self.apps: list[str] = []
         try:
-            self.standing: list[dict] = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else []
-        except (OSError, ValueError):
-            self.standing = []
+            data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+            self.mine = [p for p in data.get("places", []) if p.get("level") in LEVELS and p.get("path")]
+            self.apps = [str(a).lower() for a in data.get("apps", [])]
+        except (OSError, ValueError, AttributeError):
+            self.mine, self.apps = [], []
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.standing, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps({"places": self.mine, "apps": self.apps}, indent=1), encoding="utf-8")
         tmp.replace(self.path)
 
-    @staticmethod
-    def _key(capability: str, scope: str) -> tuple[str, str]:
-        return capability, scope.replace("\\", "/").lower()
-
-    def add(self, grant_type: str, capability: str, scope: str) -> dict:
-        g = {"capability": capability, "scope": scope, "grant_type": grant_type, "at": utc_now_iso()}
-        with self._lock:
-            if grant_type == "standing":
-                if not any(self._key(x["capability"], x["scope"]) == self._key(capability, scope) for x in self.standing):
-                    self.standing.append(g)
-                    self._save()
-            elif grant_type == "session":
-                self.session.append(g)
-            else:
-                self.once.append(g)
-        return g
-
-    def revoke(self, capability: str, scope: str) -> bool:
-        k = self._key(capability, scope)
-        with self._lock:
-            before = len(self.standing) + len(self.session)
-            self.standing = [g for g in self.standing if self._key(g["capability"], g["scope"]) != k]
-            self.session = [g for g in self.session if self._key(g["capability"], g["scope"]) != k]
-            self._save()
-            return len(self.standing) + len(self.session) < before
-
-    def match(self, capability: str, scope: str, tier: int) -> str | None:
-        k = self._key(capability, scope)
-        with self._lock:
-            if tier < 4 and any(self._key(g["capability"], g["scope"]) == k for g in self.standing):
-                return "standing"
-            if any(self._key(g["capability"], g["scope"]) == k for g in self.session):
-                return "session"
-            for g in self.once:
-                if self._key(g["capability"], g["scope"]) == k:
-                    self.once.remove(g)
-                    return "once"
-        return None
-
     def listing(self) -> list[dict]:
+        """Every place in effect, Ian's choices winning over defaults for the same folder."""
         with self._lock:
-            return [dict(g) for g in self.standing + self.session]
+            mine = {_norm(p["path"]): p for p in self.mine}
+            out = [dict(p) for p in self.defaults if _norm(p["path"]) not in mine]
+            out += [dict(p, by="ian") for p in self.mine]
+        return sorted(out, key=lambda p: _norm(p["path"]))
+
+    def level_of(self, path: str) -> tuple[str | None, str | None]:
+        """(level, the place that decided it), or (None, None) when no place covers the path."""
+        best = None
+        for p in self.listing():
+            if covers(p["path"], path) and (best is None or len(_norm(p["path"])) > len(_norm(best["path"]))):
+                best = p
+        return (best["level"], best["path"]) if best else (None, None)
+
+    def set(self, path: str, level: str) -> dict:
+        """Ian sets a folder's level (or removes his own entry with level 'none'). Returns the entry."""
+        if level not in LEVELS + ("none",):
+            raise ValueError(f"level must be one of {', '.join(LEVELS)} or none")
+        path = canon(path, self.root)
+        with self._lock:
+            self.mine = [p for p in self.mine if _norm(p["path"]) != _norm(path)]
+            entry = {"path": path, "level": level, "at": utc_now_iso()}
+            if level != "none":
+                self.mine.append(entry)
+            self._save()
+        return entry
+
+    def app_allowed(self, name: str) -> bool:
+        return name.lower() in set(self.default_apps) | set(self.apps)
+
+    def allow_app(self, name: str, allowed: bool = True) -> None:
+        with self._lock:
+            self.apps = [a for a in self.apps if a != name.lower()] + ([name.lower()] if allowed else [])
+            self._save()
+
+    def app_listing(self) -> list[dict]:
+        return [{"app": a, "by": "default"} for a in self.default_apps] + \
+            [{"app": a, "by": "ian"} for a in self.apps if a not in self.default_apps]
 
 
 class Governance:
@@ -154,7 +178,8 @@ class Governance:
         self.policy = policy or load_policy(root)
         self.kill_file = Path(data_dir) / "KILL"
         self.audit = AuditLog(Path(data_dir) / "audit" / "audit.ndjson")
-        self.grants = Grants(Path(data_dir) / "grants.json")
+        self.places = Places(Path(data_dir) / "places.json", self.policy.get("places", {}), self.root)
+        self.connections = None   # set by the host: jason.connections.Connections (ADR-0018)
 
     def bound(self, key: str, default):
         b = self.policy.get("bounds", {})
@@ -163,56 +188,90 @@ class Governance:
     def killed(self) -> bool:
         return self.kill_file.exists()
 
-    def _paths(self, key: str) -> list[str]:
-        return list(self.policy.get("scopes", {}).get("paths", {}).get(key, []))
+    def off_limits(self, path: str) -> bool:
+        return path_matches(path, list(self.policy.get("places", {}).get("off_limits", [])), self.root)
 
-    def path_allowed(self, path: str, *, write: bool) -> tuple[bool, str]:
-        """For the sandbox and executors: may this canonical path be read (or written) without asking?"""
-        if path_matches(path, self._paths("deny"), self.root):
-            return False, "on the deny list"
-        if write and path_matches(path, self._paths("deny_write"), self.root) and \
-                not path_matches(path, self._paths("writable"), self.root):
-            return False, "read-only to Truly's tools"
-        return path_matches(path, self._paths("allow"), self.root), "in an allowed folder"
+    def protected(self, path: str) -> bool:
+        """Folders that can never be moved, renamed or removed themselves (what's inside them can)."""
+        pats = list(self.policy.get("places", {}).get("protected", []))
+        s = _norm(path)
+        return any(_norm(canon(expand_pattern(p, self.root))) == s if "*" not in p and "?" not in p
+                   else path_matches(path, [p], self.root) for p in pats)
 
-    def decide(self, capability: str, scope: str, tier: int, side_effects: str) -> Decision:
-        """permissions-model.md §3, in order."""
+    def own_folder_locked(self, path: str) -> bool:
+        """Truly's own folder is look-only to her tools, except workspace/ (non-negotiable 7, ADR-0017 §1).
+        No place Ian adds can change this: otherwise she could edit her code, policy or persona around the gate."""
+        root = canon(self.root)
+        return covers(root, path) and not covers(root + "/workspace", path)
+
+    def readable(self, path: str) -> bool:
+        """For listings and searches: may this path be shown without asking? (no off-limits, inside a look place)"""
+        if odd_path(path) or self.off_limits(path):
+            return False
+        level, _ = self.places.level_of(path)
+        return level in ("look", "change")
+
+    def decide(self, capability: str, targets: list[tuple[str, str, str]]) -> Decision:
+        """permissions-model.md §3. targets: (kind, value, effect), kind = path | app | connection.
+
+        Every target must pass; the first refusal wins, then the first 'ask'."""
         if self.killed():
-            return Decision("deny", "step 1: kill switch", "Truly is halted", 0)
-        is_path = "/" in scope or "\\" in scope or ":" in scope
-        is_internal = capability.startswith("jason.") or capability.startswith("clock.") or capability == "proc.run_script"
-        if is_path and not is_internal:
-            odd = odd_path(scope)
-            if odd:
-                return Decision("deny", "step 2: scope denied", odd, 0)
-            if path_matches(scope, self._paths("deny"), self.root):
-                return Decision("deny", "step 2: scope denied", f"{scope} is on the deny list", 0)
-            if capability == "fs.move_to_trash":
-                if path_matches(scope, self._paths("protected"), self.root):
-                    return Decision("deny", "step 2: protected folder",
-                                    f"{scope} is one of Ian's main folders; it never goes in the Recycle Bin", 0)
-                if Path(scope).is_dir():
-                    tier = max(tier, 3)   # binning a whole folder always asks (ADR-0013 §3)
-            if side_effects != "none" and path_matches(scope, self._paths("deny_write"), self.root) and \
-                    not path_matches(scope, self._paths("writable"), self.root):
-                return Decision("deny", "step 2: scope denied",
-                                "Truly's own folder is read-only to her tools (only workspace/ is writable)", 0)
-        always_confirm = self.policy.get("escalation", {}).get("always_confirm_capabilities", [])
-        default_max = int(self.policy.get("tiers", {}).get("default_max", 2))
-        if capability in always_confirm:
-            return Decision("ask", "step 5: always confirm", f"{capability} always asks", tier)
-        if capability.startswith("app.") and not is_path:
-            in_scope = scope.lower() in {a.lower() for a in self.policy.get("scopes", {}).get("apps", {}).get("allow", [])}
-        else:
-            in_scope = is_internal or path_matches(scope, self._paths("allow"), self.root)
-        if tier <= default_max and in_scope:
-            return Decision("allow", "step 4: default tier", f"tier {tier} ≤ default_max {default_max}, scope allowed",
-                            default_max, "policy")
-        g = self.grants.match(capability, scope, tier)
-        if g:
-            return Decision("allow", {"standing": "step 6", "session": "step 7", "once": "step 8"}[g] + f": {g} grant",
-                            f"Ian granted {capability} on this ({g})", tier, g)
-        return Decision("ask", "step 9: ask", "no grant covers this", tier)
+            return Decision("deny", "1 kill switch", "Truly is halted")
+        if not targets:
+            return Decision("allow", "2 built in", "acts only on Truly's own things", "built_in")
+        asks: list[Decision] = []
+        for kind, value, effect in targets:
+            d = self._one(capability, effect, kind, value)
+            if d.decision == "deny":
+                return d
+            if d.decision == "ask":
+                asks.append(d)
+        if asks:
+            first = asks[0]
+            if len(asks) > 1:   # "always" would have to cover several places: only offer it if they're the same offer
+                if any(a.offer != first.offer for a in asks[1:]):
+                    first.offer = None
+            return first
+        if targets[0][0] == "connection":
+            return Decision("allow", "6 app is on", "the app is on", "connection")
+        return Decision("allow", "6 inside a place", "inside a place she may use", "place")
+
+    def _one(self, capability: str, effect: str, kind: str, value: str) -> Decision:
+        if kind == "app":
+            if self.places.app_allowed(value):
+                return Decision("allow", "6 app allowed", f"{value} is on the apps list")
+            return Decision("ask", "8 ask", f"{value} isn't on the apps she may open",
+                            offer={"kind": "app", "app": value})
+        if kind == "connection":
+            if self.connections is None:
+                return Decision("deny", "3 connection", "app connections aren't running")
+            verdict, why, can_always = self.connections.permission(value, effect)
+            if verdict == "ask":
+                return Decision("ask", "8 ask", why, offer={"kind": "action", "action": value} if can_always else None)
+            return Decision(verdict, "3 connection" if verdict == "deny" else "6 app is on", why, "connection")
+        # a path
+        odd = odd_path(value)
+        if odd:
+            return Decision("deny", "3 off limits", odd)
+        if self.off_limits(value):
+            return Decision("deny", "3 off limits", f"{value} is off limits")
+        writes = effect in ("make", "change", "remove")
+        if writes and self.own_folder_locked(value):
+            return Decision("deny", "4 her own folder", "Truly's own folder is look-only (except her workspace)")
+        if effect in ("change", "remove") and self.protected(value):
+            return Decision("deny", "4 protected", f"{value} is a main folder; it can't be moved, renamed or removed")
+        level, place = self.places.level_of(value)
+        if level == "off":
+            return Decision("deny", "5 place is off", f"Ian turned off {place}")
+        need = "look" if effect == "look" else "change"
+        if effect == "remove":
+            return Decision("ask", "7 removing asks", "removing something always asks first")
+        if level == "change" or (need == "look" and level == "look"):
+            return Decision("allow", "6 inside a place", f"inside {place} ({level})")
+        p = Path(value)
+        folder = value if p.is_dir() else str(p.parent).replace("\\", "/")   # "always" covers the folder
+        where = f"in {place}, which is look-only" if level == "look" else "outside the places she may use"
+        return Decision("ask", "8 ask", f"{value} is {where}", offer={"kind": "place", "path": folder, "level": need})
 
 
 class AuditLog:

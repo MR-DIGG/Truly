@@ -1,39 +1,36 @@
 # L7 policy (L7 §5). TOML instead of YAML so it loads with Python's standard library.
-# Changing [scopes.hosts], [tiers], or anything marked Ian-only is a tier 4 change (ADR-0009, permissions-model.md).
-version = 1
+# Changing [hosts], off_limits, or anything marked Ian-only is an Ian-only change (ADR-0009, permissions-model.md).
+version = 2
 
-[tiers]
-default_max = 2
-
-[scopes.paths]                # ADR-0011 §2. "~" = Ian's home folder, "{jason}" = this project folder.
-# Tier ≤ 2 actions here run without asking. Anywhere else, Jason asks first.
-allow = ["{jason}/**", "~/Documents/**", "~/Desktop/**", "~/Downloads/**", "~/Pictures/**", "~/Videos/**", "~/Music/**"]
-# Never, not even to read.
-deny  = ["**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/AppData/**", "**/*.pem", "**/*.key", "**/id_rsa*",
-         "**/id_ed25519*", "**/*.kdbx", "**/.env"]
-# Jason's own folder is read-only to his tools (so he can't edit his code, policy, or persona around the gate)...
-deny_write = ["{jason}/**"]
-# ...except his workspace.
-writable = ["{jason}/workspace/**"]
-# These folders themselves can never be binned, whatever grant exists (ADR-0013 §3). What's inside them can.
-# Exact paths, not subtrees. Binning any other folder always asks first.
+[places]                      # ADR-0017. "~" = Ian's home folder, "{jason}" = Truly's app folder.
+# A place covers a folder and everything inside it. The most specific place decides.
+#   look   = she may list, read and search there without asking
+#   change = she may also create, edit (with a backup), copy, move, rename and tidy empty folders
+#   off    = never, not even if she asks
+# Anywhere else she asks first. Removing anything (the Recycle Bin) always asks.
+# Ian's own changes (dashboard, or answering "always") are saved in data/places.json and win over these.
+look   = ["{jason}"]
+change = ["~/Documents", "~/Desktop", "~/Downloads", "~/Pictures", "~/Videos", "~/Music", "{jason}/workspace"]
+off    = []
+# Never, whatever place or answer covers them: secrets and app internals.
+off_limits = ["**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/AppData/**", "**/*.pem", "**/*.key", "**/id_rsa*",
+              "**/id_ed25519*", "**/*.kdbx", "**/.env"]
+# These folders themselves can never be moved, renamed or removed (what's inside them can). Exact paths.
 protected = ["~", "~/Documents", "~/Desktop", "~/Downloads", "~/Pictures", "~/Videos", "~/Music", "~/OneDrive*",
              "{jason}", "{jason}/workspace", "?:", "/"]
+# Apps she may open by name without asking (pc.open). Files and folders use the places above.
+apps = ["notepad", "calc", "explorer", "mspaint", "wordpad", "snippingtool", "control", "ms-settings:", "taskmgr"]
 
-[scopes.apps]                 # app.open by name (ADR-0011 §3). Files and folders use the path scopes above.
-allow = ["notepad", "calc", "explorer", "mspaint", "wordpad", "snippingtool", "control", "ms-settings:", "taskmgr"]
+[drives]                      # ADR-0017 §4: noticing drives being plugged in
+check_every_s = 5
 
-[scopes.hosts]
-allow = []                   # offline (ADR-0009). Ian only.
+[connections]                 # ADR-0018: outside apps on this PC
+check_every_s = 60            # how often she checks that connected apps are up
+call_timeout_s = 30           # longest an app action may take, whatever its manifest says
+max_actions_per_app = 30
 
-[scopes.interpreters]
-allow = ["python"]
-
-[sandbox]                     # proc.run_script (ADR-0011 §4)
-timeout_s = 20
-max_timeout_s = 120
-memory_mb = 1024
-max_output_chars = 20000
+[hosts]
+allow = []                   # offline (ADR-0009). Ian only. App connections are this PC only (127.0.0.1).
 
 [bounds]
 max_steps_per_request = 12
@@ -48,7 +45,6 @@ tool_calls_per_request = 20
 [escalation]
 always_deliberate = ["task_tool", "task_multi"]
 always_critique   = ["task_tool", "task_multi"]
-always_confirm_capabilities = ["fs.delete_permanent", "proc.run_shell"]
 # How long an unsure route waits for the small CPU router model. 0 = don't wait: unsure messages take the
 # fast path, which escalates itself when a question turns out to be hard. On Ian's PC it took >1.2 s (2026-10-21).
 router_model_ms = 0
