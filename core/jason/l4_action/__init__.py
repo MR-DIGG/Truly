@@ -34,10 +34,11 @@ class Capability:
     args: dict = field(default_factory=dict)   # name -> (type, required, help)
     scope: str = "none"        # path:<arg> | app:<arg> | none
     executor: str = "inprocess"
+    defaults: dict = field(default_factory=dict)   # filled in when the model leaves an argument out
 
 
-def _cap(name, tier, effects, timeout_ms, desc, args=None, scope="none", executor="inprocess") -> Capability:
-    return Capability(name, tier, effects, timeout_ms, desc, args or {}, scope, executor)
+def _cap(name, tier, effects, timeout_ms, desc, args=None, scope="none", executor="inprocess", defaults=None) -> Capability:
+    return Capability(name, tier, effects, timeout_ms, desc, args or {}, scope, executor, defaults or {})
 
 
 REGISTRY: dict[str, Capability] = {c.name: c for c in [
@@ -56,6 +57,27 @@ REGISTRY: dict[str, Capability] = {c.name: c for c in [
          {"path": ("str", True, "existing file"), "content": ("str", True, "full new text")}, "path:path"),
     _cap("fs.move_to_trash", 2, "reversible", 10000, "Move a file or folder to the Recycle Bin (Ian can restore it).",
          {"path": ("str", True, "file or folder")}, "path:path"),
+    _cap("fs.list_drives", 1, "none", 5000,
+         "List the drives on this PC (C:, external drives, a plugged-in recorder or SD card): letter, name, kind, "
+         "size and free space. Use it to find where things are before listing folders."),
+    _cap("media.inspect", 1, "none", 30000,
+         "What's in an audio or video file: length, format, video size, audio tracks and languages, subtitles, tags.",
+         {"path": ("str", True, "audio or video file")}, "path:path"),
+    _cap("media.transcribe", 1, "none", 60000,
+         "Turn the speech in an audio or video file into text (English). Short recordings come back here; long ones "
+         "keep going in the background and Truly posts the transcript in the chat when it's done. The text is saved "
+         "in workspace/transcripts/, which fs.read_file can open.",
+         {"path": ("str", True, "audio or video file")}, "path:path"),
+    _cap("media.jobs", 1, "none", 2000, "Transcriptions running or finished since Truly started, with progress."),
+    _cap("music.new_song", 2, "reversible", 5000,
+         "Start a song for Ian's songwriting app, Spark Catcher: a new song file with a title and, if given, lyrics "
+         "(a blank line between sections; a line like [Chorus] names the section below it), key (e.g. 'A minor'), "
+         "tempo in BPM and genre. He opens it in Spark Catcher with Open. Saved in Music/Spark Catcher unless "
+         "a folder is given.",
+         {"title": ("str", True, "song title"), "lyrics": ("str", False, "lyrics, sections split by blank lines"),
+          "key": ("str", False, "e.g. C major, A minor"), "tempo": ("num", False, "beats per minute, 20-400"),
+          "genre": ("str", False, "e.g. pop, folk"), "folder": ("str", False, "where to save it")},
+         "path:folder", defaults={"folder": "~/Music/Spark Catcher"}),
     _cap("app.open", 2, "reversible", 5000,
          "Open a file or folder in its usual app, or start an app by name (notepad, calc, explorer, mspaint...).",
          {"target": ("str", True, "path, or app name")}, "app:target", "os"),
@@ -116,6 +138,7 @@ class ToolCtx:
     tid: str
     scope: str
     progress: Callable[[str], None]
+    media: object = None        # Transcriptions (ADR-0017), when the host runs them
 
 
 class Asks:
@@ -211,6 +234,10 @@ def ask_prompt(cap: Capability, scope: str, args: dict, goal: str) -> str:
         "fs.read_file": f"I'd like to read {scope}, which is outside the folders I can read without asking.",
         "fs.list_dir": f"I'd like to look inside {scope}, which is outside the folders I can read without asking.",
         "fs.search": f"I'd like to search {scope}, which is outside the folders I can read without asking.",
+        "media.inspect": f"I'd like to look at {name}, which is outside the folders I can read without asking.",
+        "media.transcribe": f"I'd like to transcribe {name}, which is outside the folders I can read without asking.",
+        "music.new_song": f"I'd like to save a new song file in {scope}, which is outside the folders I can write in "
+                          "on my own.",
         "app.open": f"I'd like to open {args.get('target', scope)}.",
     }.get(cap.name, f"I'd like to use {cap.name} on {scope}.")
     why = f" It's for: {goal.rstrip('.')}." if goal else ""
@@ -226,6 +253,7 @@ class Actions:
         self.reminders = reminders
         self.opener = opener
         self.artifacts = artifacts
+        self.media = None            # Transcriptions, set by the host (ADR-0017)
         self.asks = Asks()
         self.asker: Callable[[str, dict], None] | None = None   # set by the brain: shows the question to Ian
         self._calls: dict[str, int] = {}
@@ -238,6 +266,8 @@ class Actions:
             return ToolResult(False, error=f"there's no tool called {capability}",
                               output=f"ERROR: there's no tool called {capability}. Use one from the list.")
         from jason.l4_action import tools  # local import: tools uses this module's types
+        if cap.defaults and isinstance(args, dict):
+            args = {**cap.defaults, **{k: v for k, v in args.items() if v not in (None, "")}}
         return self._pipeline(cap, args, lambda ctx: tools.run(cap, args, ctx), goal=goal, request_id=request_id,
                               thread_id=thread_id, step_id=step_id, step_span=step_span, cancel=cancel)
 
@@ -343,7 +373,8 @@ class Actions:
         pub("tool.started", {"tool_request_id": tid, "executor": cap.executor, "timeout_ms": cap.timeout_ms})
         ctx = ToolCtx(root=self.root, data_dir=self.data_dir, gov=self.gov, reminders=self.reminders,
                       opener=self.opener, tid=tid, scope=scope,
-                      progress=lambda note: pub("tool.progress", {"tool_request_id": tid, "note": note[:200]}))
+                      progress=lambda note: pub("tool.progress", {"tool_request_id": tid, "note": note[:200]}),
+                      media=self.media)
         box: dict = {}
 
         def target() -> None:

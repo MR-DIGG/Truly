@@ -63,6 +63,10 @@ function connectChannel() {
             remind(msg.reminder_id ?? String(Date.now()), msg.text);
             return;
         }
+        if (msg.type === "notice") {
+            remind(msg.notice_id ?? String(Date.now()), msg.text);
+            return;
+        } // e.g. a transcript is ready (ADR-0017)
         if (msg.type === "voice_change") {
             if (location.hash.startsWith("#/voice"))
                 loadVoiceCat();

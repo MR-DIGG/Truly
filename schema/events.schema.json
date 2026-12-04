@@ -45,6 +45,10 @@
           "brain.step.tool_result",
           "brain.waiting_for_user",
           "clock.reminder.fired",
+          "media.transcribe.completed",
+          "media.transcribe.failed",
+          "media.transcribe.progress",
+          "media.transcribe.started",
           "memory.correct",
           "memory.extract.completed",
           "memory.extract.started",
@@ -602,6 +606,76 @@
         "missed",
         "reminder_id",
         "text"
+      ],
+      "additionalProperties": true
+    },
+    "media.transcribe.completed": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-media-hands.md",
+      "type": "object",
+      "properties": {
+        "job_id": {},
+        "file": {},
+        "transcript": {},
+        "words": {},
+        "audio_s": {},
+        "duration_ms": {}
+      },
+      "required": [
+        "audio_s",
+        "duration_ms",
+        "file",
+        "job_id",
+        "transcript",
+        "words"
+      ],
+      "additionalProperties": true
+    },
+    "media.transcribe.failed": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-media-hands.md",
+      "type": "object",
+      "properties": {
+        "job_id": {},
+        "file": {},
+        "reason": {}
+      },
+      "required": [
+        "file",
+        "job_id",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "media.transcribe.progress": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-media-hands.md",
+      "type": "object",
+      "properties": {
+        "job_id": {},
+        "done_s": {},
+        "audio_s": {}
+      },
+      "required": [
+        "audio_s",
+        "done_s",
+        "job_id"
+      ],
+      "additionalProperties": true
+    },
+    "media.transcribe.started": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0017-media-hands.md",
+      "type": "object",
+      "properties": {
+        "job_id": {},
+        "file": {},
+        "audio_s": {}
+      },
+      "required": [
+        "audio_s",
+        "file",
+        "job_id"
       ],
       "additionalProperties": true
     },

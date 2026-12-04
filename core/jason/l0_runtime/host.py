@@ -128,6 +128,7 @@ class Host:
         self.components += ["Perception", "Memory", "Brain", "Actions", "Governance", "PersonaStore", "Reminders"]
         self.reminders.start()
         self.voice = self._boot_voice()
+        self.actions.media = self._boot_media()
         if installed:
             self.brain_mode = "real"
             self._start_thread(self.supervisor.start_all, "ModelSupervisor")
@@ -163,6 +164,48 @@ class Host:
         out.start()
         self.components.append("Voice")
         return SimpleNamespace(rt=rt, out=out, ctl=ctl, designer=Designer(rt, ctl))
+
+    def _boot_media(self):
+        """ADR-0017: transcription jobs on Truly's own speech recognizer (the one the live voice uses, or a copy
+        loaded on first use if voice is switched off)."""
+        from jason.l4_action.media import Engine, MediaError, Transcriptions
+        from jason.voice import Recognizer, VoiceModels, load_sherpa
+        lock = threading.Lock()
+        own: dict = {}
+
+        def engine() -> Engine:
+            rt = self.voice.rt if self.voice else None
+            if rt is not None:
+                rt.wait(120)
+                if rt.state == "ready" and rt.recognizer is not None:
+                    return Engine(rt.sherpa, rt.recognizer, rt.models.vad)
+            with lock:
+                if "engine" not in own:
+                    models = VoiceModels.find(self.cfg.root)
+                    if models.stt is None or models.vad is None:
+                        raise MediaError("Truly's speech recognizer isn't installed. Run install-jason.cmd (stage 3).")
+                    sherpa = load_sherpa(self.cfg.root)
+                    own["engine"] = Engine(sherpa, Recognizer(sherpa, models.stt), models.vad)
+                return own["engine"]
+
+        self.components.append("Transcriptions")
+        return Transcriptions(self.cfg.root, self.cfg.root / "workspace" / "transcripts", engine,
+                              publish=lambda t, p, level="info": self.bus.publish(t, p, level=level, thread_id="main"),
+                              on_done=self._transcript_done)
+
+    def _transcript_done(self, job) -> None:
+        """Like a reminder (ADR-0011 §5): a message in the chat, so Ian hears about it wherever he is."""
+        name = Path(job.path).name
+        if job.state == "done":
+            preview = job.text[:280] + ("…" if len(job.text) > 280 else "")
+            text = (f"Transcript ready: {name} ({job.words} words). Saved as {job.out}"
+                    + (f"\n\n{preview}" if preview else "\n\n(I didn't hear any speech in it.)"))
+        elif job.state == "cancelled":
+            return
+        else:
+            text = f"I couldn't transcribe {name}: {job.error}"
+        self.hub.send("main", {"type": "notice", "notice_id": "transcript-" + job.id, "text": text})
+        self.memory.add_turn("main", "transcript-" + job.id, "jason", text)
 
     def _reminder_fired(self, r: dict) -> None:
         """ADR-0011 §5: an event for the trace, and a message in the chat (the dashboard shows a notification)."""

@@ -142,7 +142,19 @@ def read_file(args, ctx):
         raise ToolError(f"{p} doesn't exist")
     if p.is_dir():
         raise ToolError(f"{p} is a folder; list it instead")
-    text, big = _read_text(p)
+    from jason.l4_action import media
+    if p.suffix.lower() in media.MEDIA_EXT:
+        raise ToolError(f"{p.name} is an audio or video file: use media.inspect to see what's in it, "
+                        "or media.transcribe for the words")
+    if p.suffix.lower() in (".docx", ".xlsx"):
+        from jason.l4_action import office
+        try:
+            text = office.docx_text(p) if p.suffix.lower() == ".docx" else office.xlsx_text(p)
+        except office.OfficeError as exc:
+            raise ToolError(str(exc)) from None
+        big = False
+    else:
+        text, big = _read_text(p)
     cut = len(text) > READ_CHARS or big
     shown = text[:READ_CHARS]
     lines = text.count("\n") + 1
@@ -273,6 +285,123 @@ def _windows_recycle(path: str) -> None:
         raise ToolError(f"Windows couldn't move it to the Recycle Bin (code {rc})")
 
 
+# ---------------------------------------------------------------- drives (ADR-0017 §2)
+def list_drives(args, ctx):
+    from jason.l4_action.drives import list_drives as drives
+    ds = drives()
+    lines = []
+    for d in ds:
+        name = f"{d.letter}:" if len(d.letter) == 1 else d.letter
+        kind = {"fixed": "drive", "removable": "removable (USB stick, card or recorder)", "cd": "CD/DVD",
+                "network": "network drive (Truly doesn't use these)", "ramdisk": "RAM disk"}.get(d.kind, d.kind)
+        if not d.ready:
+            lines.append(f"{name}  {kind}" + ("" if d.kind == "network" else ", nothing in it"))
+            continue
+        label = f" \"{d.label}\"" if d.label else ""
+        used = 100 - round(d.free * 100 / d.total) if d.total else 0
+        lines.append(f"{name}{label}  {kind}, {_human_size(d.total)}, {_human_size(d.free)} free ({used}% full)"
+                     + (f", {d.filesystem}" if d.filesystem else ""))
+    ready = [d for d in ds if d.ready]
+    summary = f"Found {len(ds)} drive{'s' if len(ds) != 1 else ''}" + \
+        (f": {', '.join((d.letter + ':') if len(d.letter) == 1 else d.letter for d in ready)}" if ready else "")
+    return summary, "\n".join(lines) or "No drives found."
+
+
+# ---------------------------------------------------------------- media (ADR-0017 §3-§4)
+def media_inspect(args, ctx):
+    from jason.l4_action import media
+    p = Path(ctx.scope)
+    if not p.is_file():
+        raise ToolError(f"{p} doesn't exist" if not p.exists() else f"{p} is a folder, not a file")
+    try:
+        return media.describe(ctx.root, p)
+    except (media.MediaError, ValueError) as exc:
+        raise ToolError(str(exc)) from None
+
+
+TRANSCRIBE_WAIT_S = 40
+
+
+def media_transcribe(args, ctx):
+    from jason.l4_action import media
+    if ctx.media is None:
+        raise ToolError("transcription isn't running (Truly's voice models aren't installed or loaded)")
+    p = Path(ctx.scope)
+    try:
+        job = ctx.media.start(p)
+    except media.MediaError as exc:
+        raise ToolError(str(exc)) from None
+    length = f" ({media.clock(job.seconds)} of audio)" if job.seconds else ""
+    ctx.progress(f"transcribing {p.name}{length}")
+    if ctx.media.wait(job, TRANSCRIBE_WAIT_S if (job.seconds or 0) < 120 else 3):
+        if job.state != "done":
+            raise ToolError(job.error or f"the transcription {job.state}")
+        text = Path(job.out).read_text(encoding="utf-8")
+        cut = len(text) > READ_CHARS
+        return (f"Transcribed {p.name}: {job.words} words, saved as {Path(job.out).name}",
+                f"Saved to {job.out}\n---\n{text[:READ_CHARS]}" + ("\n(truncated)" if cut else ""))
+    eta = ""
+    if job.seconds:
+        eta = f" It's {media.clock(job.seconds)} long, so it may take about {max(1, round(job.seconds / 120))} min."
+    return (f"Transcribing {p.name} in the background{length}",
+            f"STARTED (job {job.id}). The transcript isn't ready yet.{eta} Truly will post it in the chat when it's "
+            f"done; media.jobs shows progress. Tell Ian it's underway; don't wait for it.")
+
+
+def media_jobs(args, ctx):
+    from jason.l4_action import media
+    if ctx.media is None:
+        return "Transcription isn't running", "Transcription isn't available (voice models not installed or loaded)."
+    jobs = ctx.media.recent(10)
+    if not jobs:
+        return "No transcriptions yet", "No transcriptions since Truly started."
+    lines = []
+    for j in jobs:
+        name = Path(j.path).name
+        if j.state == "running":
+            pct = f" {round(j.done_s * 100 / j.seconds)}%" if j.seconds else f" {media.clock(j.done_s)} done"
+            lines.append(f"{j.id}  running{pct}  {name}")
+        elif j.state == "done":
+            lines.append(f"{j.id}  done, {j.words} words  {name} -> {j.out}")
+        else:
+            lines.append(f"{j.id}  {j.state}{': ' + j.error if j.error else ''}  {name}")
+    running = sum(1 for j in jobs if j.state in ("running", "queued"))
+    return f"{len(jobs)} transcription{'s' if len(jobs) != 1 else ''}, {running} in progress", "\n".join(lines)
+
+
+# ---------------------------------------------------------------- music (ADR-0017 §5)
+def new_song(args, ctx):
+    from jason.l4_action import song
+    folder = Path(ctx.scope)
+    if folder.exists() and not folder.is_dir():
+        raise ToolError(f"{folder} is a file, not a folder")
+    tempo = args.get("tempo")
+    try:
+        tempo = float(tempo) if tempo not in (None, "") else None
+    except (TypeError, ValueError):
+        raise ToolError("tempo must be a number of beats per minute") from None
+    if tempo is not None and not 20 <= tempo <= 400:
+        raise ToolError("tempo must be between 20 and 400 BPM")
+    try:
+        data = song.new_song(args["title"], args.get("lyrics") or "", args.get("key") or "", tempo, args.get("genre") or "")
+    except song.SongError as exc:
+        raise ToolError(str(exc)) from None
+    folder.mkdir(parents=True, exist_ok=True)
+    base = song.file_base(data["title"])
+    out, n = folder / f"{base}{song.EXTENSION}", 2
+    while out.exists():
+        out, n = folder / f"{base}-{n}{song.EXTENSION}", n + 1
+    with open(out, "x", encoding="utf-8", newline="") as fh:
+        fh.write(song.to_text(data))
+    parts = ", ".join(s["name"] for s in data["sections"])
+    lines = sum(len(s["lyrics"]) for s in data["sections"])
+    meta = data["meta"]
+    detail = ", ".join(x for x in [meta["key"], f"{meta['tempo']:g} BPM", meta["genre"]] if x)
+    return (f"Started the song \"{data['title']}\" ({len(data['sections'])} sections) in {out.name}",
+            f"OK. Saved {out}\nSections: {parts}\nLyric lines: {lines}\nSettings: {detail}\n"
+            "Ian opens it in Spark Catcher with Open (song file). Melody and chords are his to add there.")
+
+
 # ---------------------------------------------------------------- apps
 def open_app(args, ctx):
     target = ctx.scope
@@ -313,6 +442,11 @@ HANDLERS = {
     "fs.write_file": write_file,
     "fs.overwrite_file": overwrite_file,
     "fs.move_to_trash": move_to_trash,
+    "fs.list_drives": list_drives,
+    "media.inspect": media_inspect,
+    "media.transcribe": media_transcribe,
+    "media.jobs": media_jobs,
+    "music.new_song": new_song,
     "app.open": open_app,
     "proc.run_script": run_script,
 }

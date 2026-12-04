@@ -19,6 +19,10 @@ export type EventType =
   | "brain.step.tool_result"
   | "brain.waiting_for_user"
   | "clock.reminder.fired"
+  | "media.transcribe.completed"
+  | "media.transcribe.failed"
+  | "media.transcribe.progress"
+  | "media.transcribe.started"
   | "memory.correct"
   | "memory.extract.completed"
   | "memory.extract.started"
@@ -140,6 +144,10 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "brain.step.tool_result": "L3",
   "brain.waiting_for_user": "L3",
   "clock.reminder.fired": "L4",
+  "media.transcribe.completed": "L4",
+  "media.transcribe.failed": "L4",
+  "media.transcribe.progress": "L4",
+  "media.transcribe.started": "L4",
   "memory.correct": "L2",
   "memory.extract.completed": "L2",
   "memory.extract.started": "L2",
@@ -378,6 +386,37 @@ export interface ClockReminderFiredPayload {
   text: unknown;
   due_at: unknown;
   missed: unknown;
+}
+
+/** media.transcribe.completed (L4) */
+export interface MediaTranscribeCompletedPayload {
+  job_id: unknown;
+  file: unknown;
+  transcript: unknown;
+  words: unknown;
+  audio_s: unknown;
+  duration_ms: unknown;
+}
+
+/** media.transcribe.failed (L4) */
+export interface MediaTranscribeFailedPayload {
+  job_id: unknown;
+  file: unknown;
+  reason: unknown;
+}
+
+/** media.transcribe.progress (L4) */
+export interface MediaTranscribeProgressPayload {
+  job_id: unknown;
+  done_s: unknown;
+  audio_s: unknown;
+}
+
+/** media.transcribe.started (L4) */
+export interface MediaTranscribeStartedPayload {
+  job_id: unknown;
+  file: unknown;
+  audio_s: unknown;
 }
 
 /** memory.correct (L2) */

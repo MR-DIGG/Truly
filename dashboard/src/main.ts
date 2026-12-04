@@ -58,6 +58,7 @@ function connectChannel(): void {
     let msg: any;
     try { msg = JSON.parse(m.data); } catch { return; }
     if (msg.type === "reminder") { remind(msg.reminder_id ?? String(Date.now()), msg.text); return; }
+    if (msg.type === "notice") { remind(msg.notice_id ?? String(Date.now()), msg.text); return; }  // e.g. a transcript is ready (ADR-0017)
     if (msg.type === "voice_change") { if (location.hash.startsWith("#/voice")) loadVoiceCat(); return; }
     if (msg.type === "ask") {
       asks.set(msg.tool_request_id, { tid: msg.tool_request_id, rid: msg.request_id, prompt: msg.prompt,
