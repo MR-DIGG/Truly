@@ -761,7 +761,8 @@ function viewTools(main: HTMLElement): void {
       ? h("ul", { class: "tools-list" }, ...conns.apps.map((c: any) => h("li", { class: "conn" },
         h("div", {},
           h("strong", {}, c.name), c.version ? ` ${c.version}` : "", c.maker ? ` · by ${c.maker}` : "",
-          h("span", { class: `t-tier conn-${c.state === "on" && c.status === "down" ? "changed" : c.state}` }, c.state === "on" ? (c.status === "down" ? "on, not answering" : "on")
+          h("span", { class: `t-tier conn-${c.state === "on" && c.status === "down" ? "changed" : c.state}` }, c.state === "on" ? (c.status === "down" ? "on, not answering" : c.status === "asleep" ? "on, closed until needed"
+            : c.started_by_truly ? "on, running in the background" : "on")
             : c.state === "new" ? "new: waiting for you" : c.state === "changed" ? "changed: check it" : "off"),
           h("p", { class: "hint" }, c.description, c.uses_internet ? " Note: this app says it uses the internet itself." : ""),
           h("ul", { class: "tools-list" }, ...c.actions.map((a: any) => h("li", {},
