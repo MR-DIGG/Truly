@@ -647,10 +647,14 @@ class Brain:
     def _places(self) -> str:
         home = Path.home()
         rows = [("Home", home), ("Documents", home / "Documents"), ("Desktop", home / "Desktop"),
-                ("Downloads", home / "Downloads"), ("Pictures", home / "Pictures"),
+                ("Downloads", home / "Downloads"), ("Pictures", home / "Pictures"), ("Music", home / "Music"),
+                ("Videos", home / "Videos"),
                 ("Truly's project folder (read-only to you)", self.root),
-                ("Your workspace (yours to write in)", self.root / "workspace")]
-        return "\n".join(f"- {name}: {str(path).replace(chr(92), '/')}" for name, path in rows)
+                ("Your workspace (yours to write in)", self.root / "workspace"),
+                ("Your transcripts", self.root / "workspace" / "transcripts")]
+        return "\n".join(f"- {name}: {str(path).replace(chr(92), '/')}" for name, path in rows) + \
+            "\n- Other drives (E:, a recorder, a USB stick...): fs.list_drives finds them. You can look at anything on a " \
+            "local drive without asking; changing things outside the folders above asks Ian first."
 
     def _act_step(self, p, ctx, s, plan_txt, notes, rid, thread, root, span, t0, st) -> tuple[str, float, int]:
         """One plan step as a tool loop (ADR-0011 §1). Returns (notes for the draft, model ms, tools used)."""

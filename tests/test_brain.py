@@ -113,7 +113,7 @@ class TestFastPath(unittest.TestCase):
         self.assertEqual(route["payload"]["path"], "fast")
         call = next(e for e in self.rig.events if e["type"] == "brain.step.model_call" and e["request_id"] == rid)
         self.assertTrue(call["payload"]["cached"])
-        self.assertTrue(call["payload"]["prompt_version"].startswith("base@7+reason_fast@6+living@v"))
+        self.assertTrue(call["payload"]["prompt_version"].startswith("base@8+reason_fast@6+living@v"))
         self.assertEqual({a["kind"] for a in call["artifacts"]}, {"prompt", "model_output"})
 
     def test_memory_carries_the_conversation(self):
@@ -356,9 +356,10 @@ class TestCharacter(unittest.TestCase):
         finally:
             rig.close()
         for must in ("not a generic assistant", "Edit your own notes", "no internet", "Never offer to search",
-                     "say so the first time", "Never reuse a sentence", "wit at 75%"):
+                     "say so the first time", "Never reuse a sentence", "wit at 75%",
+                     "find his drives", "transcribe recordings", "Spark Catcher", "Word documents and Excel sheets"):
             self.assertIn(must, system)
-        self.assertTrue(version.startswith("base@7+reason_fast@6"))
+        self.assertTrue(version.startswith("base@8+reason_fast@6"))
 
     def test_repeated_sentence_and_stock_disclaimer_never_reach_ian(self):
         replies = iter(["Tron is about a programmer pulled into a computer. It came out in 1982.",
@@ -433,6 +434,9 @@ class TestUnits(unittest.TestCase):
                  "what's a ULID?": ("factual_q", "fast"),
                  "explain why sqlite beats postgres here, step by step": (None, "deliberate"),
                  "open the readme in the Jason folder": ("task_tool", "deliberate"),
+                 "transcribe the recording on my desktop": ("task_tool", "deliberate"),
+                 "what drives do I have": ("task_tool", "deliberate"),
+                 "start a song called island light": ("task_tool", "deliberate"),
                  "stop using emoji when you talk to me": ("chit_chat", "fast")}
         for text, (cls, path) in cases.items():
             r = heuristic(per.perceive(text))
@@ -492,6 +496,11 @@ class TestUnits(unittest.TestCase):
         self.assertEqual(gov.decide("jason.persona.edit", "persona/living.md", 2, "reversible").decision, "allow")
         self.assertEqual(gov.decide("fs.read_file", "C:/Users/iguth/.ssh/config", 1, "none").decision, "deny")
         self.assertEqual(gov.decide("proc.run_shell", "-", 4, "irreversible").decision, "ask")
+        # ADR-0017: local drives are look-only. Reading there runs; changing anything still asks.
+        self.assertEqual(gov.decide("fs.read_file", "D:/elsewhere/x.txt", 1, "none").decision, "allow")
+        self.assertEqual(gov.decide("fs.write_file", "D:/elsewhere/new.txt", 2, "reversible").decision, "ask")
+        self.assertEqual(gov.decide("fs.move_to_trash", "D:/elsewhere/x.txt", 2, "reversible").decision, "ask")
+        gov.policy["scopes"]["paths"]["read"] = []                     # Ian can take the drives back
         self.assertEqual(gov.decide("fs.read_file", "D:/elsewhere/x.txt", 1, "none").decision, "ask")
 
 

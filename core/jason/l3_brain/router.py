@@ -20,7 +20,11 @@ TOOLISH = re.compile(
     r"documents|pictures|\.\w{2,4}\b)|"
     r"\b(remind me|set (a|an|me a) (timer|reminder|alarm)|timer for|wake me|my reminders|cancel (the|my) reminder)\b|"
     r"\b(open|launch|start|pull up) (up )?(notepad|calc|calculator|explorer|file explorer|paint|mspaint|settings|task manager|"
-    r"wordpad|snipping tool)\b", re.I)
+    r"wordpad|snipping tool)\b|"
+    r"\b(transcrib\w*|(my|which|what|external|other|usb|plugged[- ]in) drives?|[a-z]: ?drive|"
+    r"spark catcher|(start|make|write|begin) (me )?(a |the )?(new )?song( file)?|"
+    r"(what('|’)?s in|look at|check|inspect|how long is|details of)\b.{0,40}\b(recording|video|movie|audio|track|"
+    r"wav|mp3|m4a|flac|mkv|mp4|spreadsheet|xlsx|docx|word doc))\b", re.I)
 
 
 FILE_VERBS = re.compile(r"\b(update|edit|change|summari[sz]e|fix|rewrite|clean up|tidy|rename|make|create|write|add|append|"
