@@ -340,5 +340,128 @@ required = true
         self.assertEqual(json.loads((d / "state.json").read_text())["transcriber"]["enabled"], True)
 
 
+BG_APP = r'''
+import json, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+PORT, SECRET, LOG = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+open(LOG, "a").write("started " + " ".join(sys.argv[4:]) + "\n")
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, obj):
+        b = json.dumps(obj).encode(); self.send_response(200); self.send_header("Content-Length", str(len(b)))
+        self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        self.send({"ok": self.headers.get("X-Truly-Secret") == SECRET})
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); body = json.loads(self.rfile.read(n) or b"{}")
+        if self.path == "/truly/v1/quit":
+            open(LOG, "a").write("quit " + body.get("reason", "") + "\n")
+            self.send({"ok": True}); threading.Thread(target=srv.shutdown).start(); return
+        self.send({"ok": True, "summary": "Made a thumbnail", "output": "thumb.png for " + body["args"]["file"]})
+srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+srv.serve_forever()
+'''
+
+
+def free_port() -> int:
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class TestBackgroundApps(unittest.TestCase):
+    """Contract 1.1 (ADR-0020): Truly starts an app hidden when she needs it and closes it when it's idle."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.port = free_port()
+        self.log = self.d / "app.log"
+        script = self.d / "media_maker.py"
+        script.write_text(BG_APP, encoding="utf-8")
+        args = f'{self.port} {SECRET} "{self.log}"'
+        if os.name == "nt":
+            prog = self.d / "media-maker.cmd"
+            prog.write_text(f'@"{sys.executable}" "{script}" {args} %*\r\n', encoding="utf-8")
+        else:
+            prog = self.d / "media-maker.exe"
+            prog.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" {args} "$@"\n', encoding="utf-8")
+            prog.chmod(prog.stat().st_mode | stat.S_IEXEC)
+        write_manifest(self.d / "connections", f"""truly_connection = 1
+id = "media_maker"
+name = "Media Maker"
+description = "Makes thumbnails and short clips."
+secret = "{SECRET}"
+[reach]
+kind = "http"
+url = "http://127.0.0.1:{self.port}"
+start = "{prog.as_posix()}"
+close_after_idle_s = 30
+[[actions]]
+name = "thumbnail"
+description = "Make a thumbnail of a video."
+effect = "make"
+[actions.args.file]
+type = "text"
+required = true
+""", "media_maker")
+        self.events: list = []
+        self.c = Connections(self.d / "connections", self.d / "state.json",
+                             lambda t, p, **kw: self.events.append((t, p)))
+        self.c.scan()
+        self.c.set_enabled("media_maker", True)
+
+    def tearDown(self):
+        self.c.stop()
+
+    def types(self):
+        return [t for t, _ in self.events]
+
+    def test_starts_hidden_when_needed_and_closes_when_idle(self):
+        self.assertEqual(self.c.check_health("media_maker"), "asleep", "not running: asleep, not 'down'")
+        summary, output = self.c.call("media_maker", "thumbnail", {"file": "trip.mp4"})
+        self.assertEqual(output, "thumb.png for trip.mp4")
+        self.assertIn("started --truly-background", self.log.read_text(), "started with the background flag")
+        self.assertIn("connection.started", self.types())
+        self.assertTrue(self.c.listing()["apps"][0]["started_by_truly"])
+        self.c.call("media_maker", "thumbnail", {"file": "b.mp4"})
+        self.assertEqual(self.log.read_text().count("started"), 1, "already running: not started twice")
+        self.assertEqual(self.c.close_idle(), [], "used just now: stays open")
+        self.assertEqual(self.c.close_idle(now=time.monotonic() + 31), ["media_maker"])
+        self.assertIn("quit idle", self.log.read_text())
+        stopped = [p for t, p in self.events if t == "connection.stopped"]
+        self.assertEqual((stopped[-1]["reason"], stopped[-1]["closed"]), ("idle", True))
+        self.assertEqual(self.c.check_health("media_maker"), "asleep")
+        self.c.call("media_maker", "thumbnail", {"file": "c.mp4"})
+        self.assertEqual(self.log.read_text().count("started"), 2, "started again when needed")
+
+    def test_an_app_ian_opened_himself_is_never_closed(self):
+        import subprocess
+        prog = self.c.items["media_maker"].reach["start"]
+        p = subprocess.Popen([prog], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.time() + 15
+            while time.time() < deadline and not self.c._ping(self.c.items["media_maker"]):
+                time.sleep(0.1)
+            self.c.call("media_maker", "thumbnail", {"file": "x.mp4"})
+            self.assertNotIn("connection.started", self.types())
+            self.assertEqual(self.c.close_idle(now=time.monotonic() + 999), [])
+            self.assertNotIn("quit", self.log.read_text())
+        finally:
+            p.terminate()
+            p.wait(5)
+
+    def test_events_validate(self):
+        from jason.l0_runtime.schema import validate_event
+        self.c.call("media_maker", "thumbnail", {"file": "x.mp4"})
+        self.c.close_idle(now=time.monotonic() + 31)
+        for t, p in self.events:
+            from jason.contracts.events import LAYER_OF
+            validate_event({"id": "x", "ts": "2026-12-04T00:00:00Z", "type": t, "layer": LAYER_OF[t], "seq": 1,
+                            "payload": p, "level": "info", "schema_version": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

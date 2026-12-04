@@ -1,6 +1,6 @@
 # Remainder — where Jason stands
 
-*Updated 2026-12-04.* **Truly's tools were rebuilt from scratch (ADR-0017) and other apps can now plug in (ADR-0018).** She can move, rename, copy, make folders, tidy empty folders, notice new drives and undo any change she made. Permissions are now folders you set to Look, Look and change, or Off. Reminders and opening apps were rebuilt; the script sandbox is gone. Next: connect the first app (Spark Catcher or Transcriber) once its makers follow the guide.
+*Updated 2026-12-04.* **Truly's tools were rebuilt from scratch (ADR-0017) and other apps can now plug in (ADR-0018).** She can move, rename, copy, make folders, tidy empty folders, notice new drives and undo any change she made. Permissions are now folders you set to Look, Look and change, or Off. Reminders and opening apps were rebuilt; the script sandbox is gone. Connected apps can run in the background: Truly starts them with just a tray icon when she needs them and closes them when she's done (ADR-0020). Next: connect the first app (Spark Catcher or Transcriber) once its makers follow the guide.
 
 *Updated 2026-10-22, late.* **Jason now owns his voice (ADR-0014).**
 - **He changes it himself.** Ask "can you talk with a British accent?", "go deeper", or "whisper this one". He switches mid-reply and keeps talking in the new voice. Permanent changes are saved and listed in the Voice tab, where you can revert any of them.
