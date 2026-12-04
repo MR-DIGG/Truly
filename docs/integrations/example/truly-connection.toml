@@ -1,4 +1,4 @@
-# Example connection file for Truly (contract version 1). See ../connecting-an-app-to-truly.md.
+# Example connection file for Truly (contract 1.1). See ../connecting-an-app-to-truly.md.
 # Replace the secret with a random one made when your app is installed.
 truly_connection = 1
 
@@ -13,6 +13,10 @@ uses_internet = false
 [reach]
 kind = "http"
 url = "http://127.0.0.1:7420"
+start = "start-sample-app.cmd"       # relative to this file; a real app gives its .exe
+start_args = ["--truly-background"]
+start_wait_s = 20
+close_after_idle_s = 120
 
 [[actions]]
 name = "capture_idea"
