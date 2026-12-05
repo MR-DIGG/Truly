@@ -16,6 +16,12 @@ POST /v1/connections/rescan                               look for new connectio
 POST /v1/connections/<id>/notice  {"name", "message"}     an app telling Truly something; header X-Truly-Secret
 POST /v1/reminders/cancel {"id"}
 
+GET  /v1/memory           ?thread_id=main   what she remembers: facts, forgotten facts, conversations (ADR-0022)
+POST /v1/memory/new       {"thread_id"?}     New conversation: end this one now
+POST /v1/memory/remember  {"text"}           add a fact about Ian, as Ian
+POST /v1/memory/forget    {"id"}             forget one fact
+POST /v1/memory/restore   {"id"}             bring a forgotten fact back
+
 GET  /v1/voice    (WebSocket)  mic audio in, Jason's voice out (ADR-0012)
 GET  /v1/voice/status | /v1/voice/profile   (home voice, lock, presets, current voice, Jason's change history)
 POST /v1/voice/preview {"description", "prefer"?, "text"?} → audio/wav (ADR-0014)
@@ -138,6 +144,8 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
                 return self._stream(thread)
             if u.path == "/v1/tools":
                 return self._json(tools_view())
+            if u.path == "/v1/memory":
+                return self._json(memory.overview(thread))
             if u.path == "/v1/voice":
                 return self._voice_socket()
             if u.path == "/v1/voice/status":
@@ -193,9 +201,33 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
                 return self._live_post(u.path, body)
             if u.path.startswith("/v1/voice/") and u.path != "/v1/voice/status":
                 return self._voice_post(u.path.rsplit("/", 1)[1], body)
+            if u.path.startswith("/v1/memory/"):
+                return self._memory_post(u.path.rsplit("/", 1)[1], body)
             if u.path == "/v1/reminders/cancel" and reminders is not None:
                 r = reminders.cancel(str(body.get("id", "")))
                 return self._json({"ok": bool(r)}, 200 if r else 404)
+            return self._json({"error": "unknown endpoint"}, 404)
+
+        def _memory_post(self, what: str, body: dict):
+            """Ian's own memory choices from the History tab (ADR-0022). Each is audited and evented."""
+            if what == "new":
+                r = memory.new_session(str(body.get("thread_id", "main"))[:64] or "main", actor="ian")
+                return self._json({"ok": True, **r})
+            if what == "remember":
+                text = str(body.get("text", "")).strip()
+                if not text or len(text) > 300:
+                    return self._json({"ok": False, "error": "a fact is 1 to 300 characters"}, 400)
+                f = memory.save_fact(text, source="ian")
+                if gov is not None:
+                    gov.audit.append({"kind": "memory", "op": "remember", "fact": f["id"], "actor": "ian"})
+                return self._json({"ok": True, "fact": f})
+            if what in ("forget", "restore"):
+                fid = str(body.get("id", ""))[:40]
+                ok = (memory.forget_fact(fid, actor="ian", reason="Ian removed it in History") if what == "forget"
+                      else memory.restore_fact(fid, actor="ian"))
+                if ok and gov is not None:
+                    gov.audit.append({"kind": "memory", "op": what, "fact": fid, "actor": "ian"})
+                return self._json({"ok": ok}, 200 if ok else 404)
             return self._json({"error": "unknown endpoint"}, 404)
 
         def _settings(self, path: str, body: dict):

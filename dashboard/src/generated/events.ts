@@ -32,9 +32,13 @@ export type EventType =
   | "memory.correct"
   | "memory.extract.completed"
   | "memory.extract.started"
+  | "memory.fact.restored"
+  | "memory.fact.saved"
   | "memory.forget"
   | "memory.recall.completed"
   | "memory.recall.started"
+  | "memory.session.ended"
+  | "memory.session.started"
   | "memory.store.hit"
   | "memory.store.miss"
   | "memory.write.episodic"
@@ -166,9 +170,13 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "memory.correct": "L2",
   "memory.extract.completed": "L2",
   "memory.extract.started": "L2",
+  "memory.fact.restored": "L2",
+  "memory.fact.saved": "L2",
   "memory.forget": "L2",
   "memory.recall.completed": "L2",
   "memory.recall.started": "L2",
+  "memory.session.ended": "L2",
+  "memory.session.started": "L2",
   "memory.store.hit": "L2",
   "memory.store.miss": "L2",
   "memory.write.episodic": "L2",
@@ -506,6 +514,21 @@ export interface MemoryExtractStartedPayload {
   record_id: unknown;
 }
 
+/** memory.fact.restored (L2) */
+export interface MemoryFactRestoredPayload {
+  fact_id: string;
+  actor: unknown;
+}
+
+/** memory.fact.saved (L2) */
+export interface MemoryFactSavedPayload {
+  fact_id: string;
+  source: "ian" | "truly";
+  updated: boolean;
+  replaces?: unknown;
+  preview: string;
+}
+
 /** memory.forget (L2) */
 export interface MemoryForgetPayload {
   target: unknown;
@@ -526,6 +549,20 @@ export interface MemoryRecallCompletedPayload {
 export interface MemoryRecallStartedPayload {
   request_id: unknown;
   budget_tokens: number;
+}
+
+/** memory.session.ended (L2) */
+export interface MemorySessionEndedPayload {
+  session_id: string;
+  reason: "pause" | "new_conversation";
+  turns: number;
+  actor?: unknown;
+}
+
+/** memory.session.started (L2) */
+export interface MemorySessionStartedPayload {
+  session_id: string;
+  reason: string;
 }
 
 /** memory.store.hit (L2) */

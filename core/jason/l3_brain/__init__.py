@@ -235,16 +235,42 @@ class Brain:
                    if d.get("locked") else ""))
 
     def messages(self, system: str, ctx: Context | None, user_text: str) -> list[dict]:
-        sys_text = system
-        if ctx and ctx.episodic:
-            mem = "\n".join(f"- ({e['at'][:10]}) Ian: {e['percept'][:200]} | you: {e['response'][:200]}" for e in ctx.episodic)
-            sys_text += "\n\nEARLIER CONVERSATIONS YOU REMEMBER (use only if relevant):\n" + mem
+        sys_text = system + self.memory_block(ctx)
         msgs = [{"role": "system", "content": sys_text}]
         if ctx:
             for t in ctx.working[-10:]:
                 msgs.append({"role": "user" if t["role"] == "user" else "assistant", "content": t["text"]})
         msgs.append({"role": "user", "content": user_text})
         return msgs
+
+    @staticmethod
+    def memory_block(ctx: Context | None) -> str:
+        """Long-term and short-term memory for the prompt (ADR-0022). Empty when there's nothing to remember."""
+        if not ctx:
+            return ""
+        out = ""
+        facts = getattr(ctx, "facts", None) or []
+        if facts:
+            out += ("\n\nWHAT YOU KNOW ABOUT IAN (your long-term memory; use it naturally, don't recite it):\n"
+                    + "\n".join(f"- {f['text']}" for f in facts))
+        convs = getattr(ctx, "conversations", None) or []
+        if convs:
+            out += ("\n\nEARLIER CONVERSATIONS (summaries; use only if relevant):\n"
+                    + "\n".join(f"- ({c['at'][:10]}) {c['title'] + ': ' if c['title'] else ''}{c['summary'][:400]}"
+                                 for c in convs))
+        if ctx.episodic:
+            out += ("\n\nEARLIER EXCHANGES YOU REMEMBER (use only if relevant):\n"
+                    + "\n".join(f"- ({e['at'][:10]}) Ian: {e['percept'][:200]} | you: {e['response'][:200]}"
+                                 for e in ctx.episodic))
+        if getattr(ctx, "rolling", ""):
+            out += "\n\nEARLIER IN THIS CONVERSATION (summary of the part before the messages below):\n" + ctx.rolling
+        if getattr(ctx, "note", ""):
+            out += "\n\nMEMORY, JUST NOW: " + ctx.note
+        return out
+
+    def is_idle(self) -> bool:
+        """For the memory keeper: not answering and nothing waiting."""
+        return not self.busy and self.queue.empty()
 
     @staticmethod
     def _recent_replies(ctx: Context | None, n: int = 6) -> list[str]:
@@ -363,7 +389,9 @@ class Brain:
         self._pub(rid, thread, span, root, "brain.route.decided", {
             "request_class": r.request_class, "path": r.path, "confidence": round(r.confidence, 2), "reason": r.reason,
             "duration_ms": round((time.perf_counter() - rt0) * 1000, 1), "source": r.source})
-        ctx = self.memory.recall(p.text, request_id=rid, thread_id=thread, root=root, deliberate=r.path == "deliberate")
+        note = self.memory.apply_instruction(p.text, request_id=rid, thread_id=thread, root=root)  # ADR-0022 §4
+        ctx = self.memory.recall(p.text, request_id=rid, thread_id=thread, root=root, deliberate=r.path == "deliberate",
+                                 note=note)
         self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "route", "path": r.path})
 
         final, path = "", r.path

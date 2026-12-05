@@ -9,6 +9,13 @@ All notable changes to the Jason design. Newest first.
   - Live listening on the PC's own mic and speakers (`voice/listening.py`, `voice/winaudio.py`, winmm via ctypes), working with the window closed; answers when "Truly" is in the first words, "Truly?" alone opens 8 s for the question; talk not for her is let go early. Visible in the tray icon, the sidebar and Windows' mic mark. Remembered across restarts.
   - The last `[live] keep_minutes` (10) of mic sound kept in memory only; "write it out" from the tray, the sidebar, or L4 `listen.transcribe`. New L4 `listen.stop`. Routes `GET/POST /v1/live`, `POST /v1/live/transcribe`.
   - Events `voice.live.started|stopped|wake|transcript.completed`.
+- **Short-term and long-term memory (ADR-0022).** Ian: "Definitely some sort of long vs short memory."
+  - Conversations are real sessions: they end after a 2-hour pause or with the new **New conversation** button. Old turns are split into sessions on first start.
+  - Short-term: the last 12 turns plus a running summary of a long conversation's start.
+  - Long-term: facts about Ian (always in mind; "remember that…" / "forget that…" work straight away; she also notes facts after a conversation ends), summaries of past conversations, and keyword recall of exchanges.
+  - The memory keeper does summaries and facts with her own model only when she's idle.
+  - History tab: "What she remembers" (forget, add, bring back) and "Past conversations". Channel `/v1/memory`, `/v1/memory/new|remember|forget|restore`.
+  - Events: new `memory.session.started|ended`, `memory.fact.saved|restored`; `memory.forget` and `memory.extract.*` now used. Base prompt v9.
 
 ## 2026-12-04
 - **Her own folder only, and a History tab (ADR-0021).** Default places are now just Truly's folder (look) and its workspace (change); `policy.toml` v3, the v2 file moves to `old-source/config-backups/`. Traces became History, with Earlier conversations and Her changes (with Undo) above the Traces table. The Drives section left the Tools tab.
