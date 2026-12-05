@@ -20,3 +20,6 @@ port = 7342
 
 [voice]                      # ADR-0012: speech in and out, local and on the CPU. Off = text only.
 enabled = true
+
+[live]                       # ADR-0023: live listening on the PC's own mic (turned on and off from the tray or the window)
+keep_minutes = 10            # sound kept in memory (never on disk) to transcribe on request; older sound is dropped

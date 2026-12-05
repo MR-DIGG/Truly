@@ -29,6 +29,15 @@ PREROLL_S = 0.35           # audio kept from just before speech was detected
 MAX_TURN_S = 40.0
 BARGEIN_MIN_MS = 250       # speech must last this long while Jason talks before it counts as an interruption
 NAME = re.compile(r"^\W*(hey|ok|okay|hi|yo)?\W*truly\b[\s,.!?]*", re.I)
+ECHO_TAIL_S = 0.5          # live listening: the room still rings with her voice for a moment after she stops
+FOLLOW_UP_S = 8.0          # after "Truly?" on its own, the next thing said counts as addressed to her
+NAME_WITHIN_WORDS = 4      # listening for her name: a turn whose first words don't include it is let go early
+
+
+def addressed(text: str) -> bool:
+    """Does this (partial) transcript start by calling Truly? ("Truly, ...", "hey Truly ...", "so um Truly ...")"""
+    words = re.findall(r"[a-z']+", text.lower())
+    return "truly" in words[:NAME_WITHIN_WORDS]
 
 
 class VoiceOut:
@@ -57,7 +66,17 @@ class VoiceOut:
 
     def listeners(self, channel: str | None) -> list["VoiceSession"]:
         with self._lock:
+            # Live listening (ADR-0023) speaks through the PC's own speakers. While it's on, spoken answers go
+            # there only, so a window that also has voice replies on doesn't play them a second time.
+            native = [s for s in self.sessions if getattr(s, "native", False)]
+            if native and channel == "voice":
+                return native
             return [s for s in self.sessions if s.speak == "all" or (s.speak == "voice" and channel == "voice")]
+
+    @property
+    def native_live(self) -> bool:
+        with self._lock:
+            return any(getattr(s, "native", False) for s in self.sessions)
 
     def _span(self, rid: str | None) -> str | None:
         """All of one answer's speech events share a span: one "speak" station on the dashboard."""
@@ -285,6 +304,10 @@ class VoiceSession:
         self.turn_span: str | None = None
         self.played_ms: dict[str, int] = {}
         self._buf: list[float] = []
+        self.native = False          # True for live listening on the PC's own mic and speakers (ADR-0023)
+        self.duplex = True           # False: no echo cancelling, so her own voice must not interrupt her
+        self.ignoring = False        # listening for her name, and this stretch of talk isn't for her
+        self.follow_until = 0.0      # "Truly?" on its own opens a short window for the actual question
 
     # ---------------------------------------------------------------- I/O
     def send(self, obj: dict) -> bool:
@@ -369,7 +392,11 @@ class VoiceSession:
             else:
                 self.preroll.append(frame)
             return
-        # open mic
+        # open mic; a browser tab's open mic stands aside while the PC's own mic is listening (ADR-0023)
+        if not self.native and self.out.native_live:
+            if self.tr is not None:
+                self._drop("live listening is on")
+            return
         if speech:
             self.speech_ms += ms
             self.silence_ms = 0.0
@@ -377,9 +404,16 @@ class VoiceSession:
             self.silence_ms += ms
             if self.silence_ms > 300:
                 self.speech_ms = 0.0
+        if self.ignoring:
+            if self.silence_ms > 500:
+                self.ignoring = False
+            self.preroll.append(frame)
+            return
         if self.tr is None:
             self.preroll.append(frame)
             if speech:
+                if not self.duplex and (self.out.speaking or time.monotonic() < self.out.speaking_until + ECHO_TAIL_S):
+                    return                         # her own voice from the speakers, or talk over her
                 if self.out.speaking:
                     # don't let a cough or the speakers' echo cut him off: needs a moment of real speech
                     if self.speech_ms >= BARGEIN_MIN_MS:
@@ -392,6 +426,8 @@ class VoiceSession:
                     self._start_turn(preroll=True)
             return
         self._feed(frame)
+        if self.tr is None:                        # let go early: not for her
+            return
         if self.tr.seconds > MAX_TURN_S:
             self._finish("too long")
             return
@@ -424,6 +460,15 @@ class VoiceSession:
             if now - self._last_partial_sent > 0.15:
                 self._last_partial_sent = now
                 self.send({"type": "partial", "request_id": self.rid, "text": text})
+            if self.mode == "open" and self.listen_for == "name" and time.monotonic() > self.follow_until and \
+                    len(re.findall(r"[a-z']+", text.lower())) >= NAME_WITHIN_WORDS and not addressed(text):
+                # Not for her: stop transcribing until the talking pauses (saves the CPU on a long conversation)
+                rid = self.rid
+                self.tr, self.rid, self.partial, self.ignoring = None, None, "", True
+                self.bus.publish("percept.rejected", {"channel": "voice", "reason": "not addressed to Truly"},
+                                 request_id=rid, thread_id=self.thread, span_id=self.turn_span)
+                self.send({"type": "dropped", "request_id": rid, "reason": "not addressed to Truly"})
+                return
             if now - self._last_partial_event > 0.8:
                 self._last_partial_event = now
                 self.bus.publish("percept.transcript.partial", {"request_id": self.rid, "text": text[:300],
@@ -454,7 +499,17 @@ class VoiceSession:
                                                 "semantic_confidence": conf if why == "end of turn" else 1.0,
                                                 "reason": why}, request_id=rid, thread_id=self.thread, span_id=self._span(rid))
         if self.mode == "open" and self.listen_for == "name":
-            if not NAME.match(text):
+            followed = time.monotonic() <= self.follow_until
+            self.follow_until = 0.0
+            if NAME.match(text) and not NAME.sub("", text).strip():
+                # Just her name: she's listening now, and the next thing said is for her
+                self.follow_until = time.monotonic() + FOLLOW_UP_S
+                self.bus.publish("voice.live.wake", {"request_id": rid, "text": text[:200],
+                                                     "follow_up_s": FOLLOW_UP_S},
+                                 request_id=rid, thread_id=self.thread, span_id=self._span(rid))
+                self.send({"type": "wake", "request_id": rid, "text": text})
+                return
+            if not NAME.match(text) and not followed:
                 self.bus.publish("percept.rejected", {"channel": "voice", "reason": "not addressed to Truly"},
                                  request_id=rid, thread_id=self.thread, span_id=self._span(rid))
                 self.send({"type": "dropped", "request_id": rid, "reason": "not addressed to Truly", "text": text})
