@@ -3,6 +3,7 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-05
+- **Icon fix.** Ian: "truly still has no icon." The window and taskbar now get Truly's icon explicitly (pywebview's own fallback came up blank); the tray loads the small icon size; the icon is redrawn in the Forest colours (green tile, cream line, gold dot). The window process now logs to `data/logs/window.log`.
 - **Truly lives in the tray and can listen in the background (ADR-0023).** Ian: "stay up in the background until exited from icon… a live monitoring mode… record maybe 10 minutes of audio… transcribe at request."
   - Tray icon (`packaging/truly_tray.py`, Win32 via ctypes): closing the window hides it; "Exit Truly" stops her. Start in a window or tray only (`data/app-settings.json` `start_in`, or `Truly.exe --tray`). A second double-click shows the running window (`data/SHOW`).
   - Live listening on the PC's own mic and speakers (`voice/listening.py`, `voice/winaudio.py`, winmm via ctypes), working with the window closed; answers when "Truly" is in the first words, "Truly?" alone opens 8 s for the question; talk not for her is let go early. Visible in the tray icon, the sidebar and Windows' mic mark. Remembered across restarts.
