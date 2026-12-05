@@ -113,6 +113,10 @@ export type EventType =
   | "voice.engine.fallback"
   | "voice.engine.started"
   | "voice.first_words"
+  | "voice.live.started"
+  | "voice.live.stopped"
+  | "voice.live.transcript.completed"
+  | "voice.live.wake"
   | "voice.restyle.applied"
   | "voice.shaping.completed"
   | "voice.shaping.conflict"
@@ -243,6 +247,10 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "voice.engine.fallback": "L5",
   "voice.engine.started": "L5",
   "voice.first_words": "L5",
+  "voice.live.started": "L1",
+  "voice.live.stopped": "L1",
+  "voice.live.transcript.completed": "L1",
+  "voice.live.wake": "L1",
   "voice.restyle.applied": "L5",
   "voice.shaping.completed": "L5",
   "voice.shaping.conflict": "L5",
@@ -1077,6 +1085,37 @@ export interface VoiceFirstWordsPayload {
   request_id: unknown;
   chars: number;
   ttft_ms?: number;
+}
+
+/** voice.live.started (L1) */
+export interface VoiceLiveStartedPayload {
+  by: string;
+  wake: string;
+  keep_minutes: number;
+}
+
+/** voice.live.stopped (L1) */
+export interface VoiceLiveStoppedPayload {
+  by: string;
+  reason: string;
+}
+
+/** voice.live.transcript.completed (L1) */
+export interface VoiceLiveTranscriptCompletedPayload {
+  request_id: unknown;
+  by: string;
+  audio_s: number;
+  lines: number;
+  chars: number;
+  duration_ms: number;
+  summary: string;
+}
+
+/** voice.live.wake (L1) */
+export interface VoiceLiveWakePayload {
+  request_id: unknown;
+  text: string;
+  follow_up_s: number;
 }
 
 /** voice.restyle.applied (L5) */

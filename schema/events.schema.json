@@ -139,6 +139,10 @@
           "voice.engine.fallback",
           "voice.engine.started",
           "voice.first_words",
+          "voice.live.started",
+          "voice.live.stopped",
+          "voice.live.transcript.completed",
+          "voice.live.wake",
           "voice.restyle.applied",
           "voice.shaping.completed",
           "voice.shaping.conflict",
@@ -2443,6 +2447,102 @@
       "required": [
         "chars",
         "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.live.started": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "wake": {
+          "type": "string"
+        },
+        "keep_minutes": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "by",
+        "keep_minutes",
+        "wake"
+      ],
+      "additionalProperties": true
+    },
+    "voice.live.stopped": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "voice.live.transcript.completed": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "by": {
+          "type": "string"
+        },
+        "audio_s": {
+          "type": "number"
+        },
+        "lines": {
+          "type": "number"
+        },
+        "chars": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "audio_s",
+        "by",
+        "chars",
+        "duration_ms",
+        "lines",
+        "request_id",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "voice.live.wake": {
+      "x-layer": "L1",
+      "x-source": "docs/02-layers/L1-perception.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "text": {
+          "type": "string"
+        },
+        "follow_up_s": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "follow_up_s",
+        "request_id",
+        "text"
       ],
       "additionalProperties": true
     },
