@@ -58,9 +58,13 @@
           "memory.correct",
           "memory.extract.completed",
           "memory.extract.started",
+          "memory.fact.restored",
+          "memory.fact.saved",
           "memory.forget",
           "memory.recall.completed",
           "memory.recall.started",
+          "memory.session.ended",
+          "memory.session.started",
           "memory.store.hit",
           "memory.store.miss",
           "memory.write.episodic",
@@ -913,6 +917,54 @@
       ],
       "additionalProperties": true
     },
+    "memory.fact.restored": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "fact_id": {
+          "type": "string"
+        },
+        "actor": {}
+      },
+      "required": [
+        "actor",
+        "fact_id"
+      ],
+      "additionalProperties": true
+    },
+    "memory.fact.saved": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "fact_id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "ian",
+            "truly"
+          ]
+        },
+        "updated": {
+          "type": "boolean"
+        },
+        "replaces": {},
+        "preview": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "fact_id",
+        "preview",
+        "source",
+        "updated"
+      ],
+      "additionalProperties": true
+    },
     "memory.forget": {
       "x-layer": "L2",
       "x-source": "docs/02-layers/L2-memory.md",
@@ -969,6 +1021,51 @@
       "required": [
         "budget_tokens",
         "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "memory.session.ended": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "new_conversation"
+          ]
+        },
+        "turns": {
+          "type": "number"
+        },
+        "actor": {}
+      },
+      "required": [
+        "reason",
+        "session_id",
+        "turns"
+      ],
+      "additionalProperties": true
+    },
+    "memory.session.started": {
+      "x-layer": "L2",
+      "x-source": "docs/02-layers/L2-memory.md",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "session_id"
       ],
       "additionalProperties": true
     },
