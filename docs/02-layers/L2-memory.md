@@ -20,7 +20,8 @@ L2 gives Jason continuity. It holds what's happening right now, what has happene
 ## 3. Inputs and outputs
 
 - `recall(percept, budget) -> Context` — returns `{ working[], episodic[], semantic[], procedural[], provenance[] }`.
-  - `working[]` holds the current conversation only: the last ≤ 12 turns, cut at the first pause of 2 hours or more (`SESSION_GAP_S`). Earlier conversations come back through `episodic[]` search, never as replayed turns.
+  - `working[]` holds the current conversation (session, ADR-0022) only: its last ≤ 12 turns. A session ends at a pause of 2 hours or more (`SESSION_GAP_S`) or when Ian presses New conversation. Older turns of a long session come back as `rolling` (a running summary); earlier sessions come back as summaries (`conversations[]`) and through `episodic[]` search, never as replayed turns.
+  - `facts[]` (semantic) are always included within `FACTS_BUDGET_CHARS`. `note` says what was just remembered or forgotten on Ian's word.
 - `remember(record: ExchangeRecord)` — fire-and-forget from L3's COMMIT stage.
 - `forget(query | id)`, `correct(id, new_value)` — administrative, always emit audit events.
 - `inspect(store, query)` — read-only, for L6.
@@ -42,6 +43,10 @@ L2 gives Jason continuity. It holds what's happening right now, what has happene
 
 After COMMIT, L3 hands L2 an `ExchangeRecord` with a `salience` (0–1) and optional `facts_hint[]`. Episodic write is immediate. Semantic extraction runs in a background task: a small model reads the exchange and proposes `(subject, predicate, object, confidence)` triples; those above a threshold are written with provenance; those below are queued for later confirmation. Extraction must never block the user's next turn.
 
+### As built (ADR-0022)
+
+Working, episodic and semantic are built; conversation summaries are a fifth store (`sessions`). Semantic extraction and summaries are done by the keeper (`l2_memory/keeper.py`) per finished conversation, idle-only, rather than per exchange. Procedural memory is not built yet.
+
 ## 5. Events emitted
 
 ```
@@ -54,6 +59,10 @@ memory.extract.started     { record_id }
 memory.extract.completed   { record_id, facts_written, facts_queued }
 memory.forget              { target, reason, actor }           (audit)
 memory.correct             { item_id, old_hash, new_hash, actor } (audit)
+memory.session.started     { session_id, reason }
+memory.session.ended       { session_id, reason: pause|new_conversation, turns, actor }
+memory.fact.saved          { fact_id, source: ian|truly, updated, replaces, preview }
+memory.fact.restored       { fact_id, actor }
 ```
 
 ## 6. Failure modes and degradation

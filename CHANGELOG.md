@@ -2,6 +2,15 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-05
+- **Short-term and long-term memory (ADR-0022).** Ian: "Definitely some sort of long vs short memory."
+  - Conversations are real sessions: they end after a 2-hour pause or with the new **New conversation** button. Old turns are split into sessions on first start.
+  - Short-term: the last 12 turns plus a running summary of a long conversation's start.
+  - Long-term: facts about Ian (always in mind; "remember that…" / "forget that…" work straight away; she also notes facts after a conversation ends), summaries of past conversations, and keyword recall of exchanges.
+  - The memory keeper does summaries and facts with her own model only when she's idle.
+  - History tab: "What she remembers" (forget, add, bring back) and "Past conversations". Channel `/v1/memory`, `/v1/memory/new|remember|forget|restore`.
+  - Events: new `memory.session.started|ended`, `memory.fact.saved|restored`; `memory.forget` and `memory.extract.*` now used. Base prompt v9.
+
 ## 2026-12-04
 - **Her own folder only, and a History tab (ADR-0021).** Default places are now just Truly's folder (look) and its workspace (change); `policy.toml` v3, the v2 file moves to `old-source/config-backups/`. Traces became History, with Earlier conversations and Her changes (with Undo) above the Traces table. The Drives section left the Tools tab.
 - **Fix: Truly 1.0.15 failed to start on a double-click** ("No module named '_sqlite3'"). The windowless relaunch reused the first copy's unpacked files, which vanish when it exits; it now starts as an independent copy (`PYINSTALLER_RESET_ENVIRONMENT`). The build's start-up test now covers the relaunch path.

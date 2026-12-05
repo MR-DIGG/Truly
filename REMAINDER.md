@@ -1,5 +1,7 @@
 # Remainder — where Jason stands
 
+*Updated 2026-12-05.* **Truly has short-term and long-term memory (ADR-0022).** A conversation ends after a 2-hour break or when you press New conversation. In a long chat she keeps a summary of how it started. Say "remember that…" or "forget that…" and it happens straight away; she also notes lasting facts about you after each conversation, and keeps a short summary of every conversation. History shows "What she remembers" (forget, add, bring back) and "Past conversations". To check: run `benchmark-jason.cmd` once, since her base prompt changed.
+
 *Updated 2026-12-04.* **Truly's tools were rebuilt from scratch (ADR-0017) and other apps can now plug in (ADR-0018).** She can move, rename, copy, make folders, tidy empty folders, notice new drives and undo any change she made. Permissions are now folders you set to Look, Look and change, or Off. Reminders and opening apps were rebuilt; the script sandbox is gone. Connected apps can run in the background: Truly starts them with just a tray icon when she needs them and closes them when she's done (ADR-0020). Next: connect the first app (Spark Catcher or Transcriber) once its makers follow the guide.
 
 *Updated 2026-10-22, late.* **Jason now owns his voice (ADR-0014).**
@@ -51,7 +53,7 @@ Every change she makes is in "Her changes" in the Tools tab with an Undo button.
 | App connections (ADR-0018) | Your other programs plug in with one file each; off until you turn them on. Guide for their makers: `docs/integrations/connecting-an-app-to-truly.md`. |
 | Model runtime (L0) | Starts and watches the local model servers, restarts them if they die, streams answers. Thinking text never reaches you. |
 | Perception (L1) | Cleans up what you type and tags it with cheap hints for the router. |
-| Memory (L2) | Keeps the conversation, and recalls earlier exchanges by keyword. |
+| Memory (L2) | Short-term: this conversation, with a running summary when it's long. Long-term: facts about Ian, summaries of past conversations, and keyword recall of exchanges (ADR-0022). |
 | Process brain (L3) | Routes each message. Fast path: one streamed answer. Deliberate path: plan, reason step by step, draft, self-critique, rewrite if needed. Escalates from fast to deliberate when a question turns out to be hard. |
 | Voice rules (L5) | Strips "Great question!", "Hope this helps!", emoji and filler as the answer streams. |
 | Living persona | "Stop doing X" becomes a checked, versioned line in `persona/living.md`. Edits that contradict his core or make him wordier are rejected. |
@@ -68,4 +70,4 @@ Every change she makes is in "Her changes" in the Tools tab with an Undo button.
 ## Next
 
 - **Phase 4b, rest:** "mm-hm" while you talk and "one sec" while he thinks; a blind listening test of the voices with you; tune the presets to your taste once you've tried the GPU voice.
-- **Phase 3b:** long-term memory of facts about you, and reading Word and PDF files.
+- **Phase 3b:** reading Word and PDF files.
