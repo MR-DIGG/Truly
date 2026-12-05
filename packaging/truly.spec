@@ -29,7 +29,7 @@ for name in sorted(sys.stdlib_module_names):
     if hasattr(mod, "__path__"):
         hidden += collect_submodules(name, filter=lambda n: not set(n.split(".")) & {"test", "tests", "idle_test"})
 hidden += collect_submodules("jason") + collect_submodules("jason_observe")
-hidden += ["truly_window"]
+hidden += ["truly_window", "truly_tray"]
 # Truly's window (ADR-0019): pywebview on Windows' WebView2. pyinstaller-hooks-contrib's hooks bring its DLLs.
 if sys.platform == "win32":
     hidden += collect_submodules("webview") + ["clr", "clr_loader", "pythonnet"]
@@ -44,6 +44,7 @@ datas = [
     (str(ROOT / "config" / "policy.toml"), "defaults/config"),
     (str(ROOT / "persona" / "living.md"), "defaults/persona"),
     (str(ROOT / "packaging" / "assets" / "truly.ico"), "assets"),
+    (str(ROOT / "packaging" / "assets" / "truly-listening.ico"), "assets"),   # tray icon while the mic is on
 ]
 
 a = Analysis(

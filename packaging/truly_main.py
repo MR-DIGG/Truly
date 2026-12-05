@@ -3,14 +3,17 @@
 Double-click Truly.exe and it does what start-jason.cmd used to do:
   - starts the dashboard backend (L6) as a second, windowless copy of itself;
   - opens Truly's own window (ADR-0019; the web browser only if this PC has no window engine);
-  - runs the core (L0-L5, L7) in the background. Closing Truly's window, or its Stop button, stops her.
+  - runs the core (L0-L5, L7) in the background, with her icon in the tray (ADR-0023). Closing the window hides
+    it; "Exit Truly" in the tray menu (or the window's Stop button) stops her.
 Started from a terminal, it keeps printing there and Ctrl+C stops it too.
 
 Everything it reads and writes lives in the folder Truly.exe sits in (ADR-0009): config/, persona/, models/,
 runtime/, data/, workspace/. The program code itself is inside the exe. On first run it writes the default
 config and persona files if they're missing; it never overwrites one that exists.
 
-    Truly.exe              start Jason (the normal double-click)
+    Truly.exe              start Truly (the normal double-click); opens her window, or only the tray icon if
+                           "Start Truly in the tray" is ticked. If she's already running, shows her window.
+    Truly.exe --tray       start Truly with only the tray icon (no window until you click it)
     Truly.exe --chat       talk to a running Jason from this terminal
     Truly.exe --stop       clean stop of a running Jason
     Truly.exe --kill       emergency stop (L7 kill switch; the dashboard stays open)
@@ -140,7 +143,7 @@ def owns_console() -> bool:
         return False
 
 
-def relaunch_windowless() -> int:
+def relaunch_windowless(extra: tuple[str, ...] = ()) -> int:
     """Double-click: start the real Truly without a console box, and let this console close at once."""
     logs = ROOT / "data" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -149,7 +152,7 @@ def relaunch_windowless() -> int:
     # PYINSTALLER_RESET_ENVIRONMENT the child would reuse (and lose) them: "No module named '_sqlite3'" (1.0.15).
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     env.pop("TRULY_RELAUNCH", None)
-    subprocess.Popen(self_cmd("--run"), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+    subprocess.Popen(self_cmd("--run", *extra), cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                      env=env, creationflags=(NO_WINDOW | 0x00000200) if os.name == "nt" else 0)  # + NEW_PROCESS_GROUP
     return 0
 
@@ -157,7 +160,8 @@ def relaunch_windowless() -> int:
 class Window:
     """Truly's window process (packaging/truly_window.py). Closing it stops Truly; no engine means the browser."""
 
-    def __init__(self, port: int, job=None, stop_on_close: bool = True):
+    def __init__(self, port: int, job=None, stop_on_close: bool = True, hidden: bool = False):
+        self.hidden = hidden
         self.stop_on_close = stop_on_close
         self.url = f"http://127.0.0.1:{port}/"
         self.proc: subprocess.Popen | None = None
@@ -167,7 +171,8 @@ class Window:
     def open(self) -> None:
         if os.environ.get("TRULY_NO_BROWSER") == "1":
             return
-        self.proc = subprocess.Popen(self_cmd("--window", self.url), cwd=str(ROOT), stdin=subprocess.DEVNULL,
+        args = ("--window", self.url, "--hidden") if self.hidden else ("--window", self.url)
+        self.proc = subprocess.Popen(self_cmd(*args), cwd=str(ROOT), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      creationflags=NO_WINDOW if os.name == "nt" else 0)
         if self.job is not None:
@@ -196,6 +201,7 @@ class Window:
         """After a crash or an emergency stop, keep the window up until Ian closes it."""
         if self.proc is not None and self.proc.poll() is None:
             say("The window stays open so you can see what was happening. Close it when you're done.")
+            ask_running_window_to_show(2.0)      # it may have been hidden in the tray
             self.proc.wait()
         elif self.proc is None or self.proc.returncode == 3:
             wait_for_enter()
@@ -203,14 +209,41 @@ class Window:
 
 def window_cmd(argv: list[str]) -> int:
     from truly_window import run
+    hidden = "--hidden" in argv
+    argv = [a for a in argv if a != "--hidden"]
     url = argv[0] if argv else f"http://127.0.0.1:{observe_port()}/"
-    return run(url, ROOT)
+    return run(url, ROOT, hidden=hidden)
 
 
-def start(windowless: bool = False) -> int:
+def start_hidden(tray_flag: bool) -> bool:
+    """ADR-0023: tray only when asked (--tray) or when Ian ticked "Start Truly in the tray"."""
+    if tray_flag:
+        return True
+    from jason.l0_runtime.appsettings import for_root
+    return for_root(ROOT).get("start_in") == "tray"
+
+
+def ask_running_window_to_show(timeout: float = 4.0) -> bool:
+    """The running Truly's window process checks for data/SHOW every second and shows itself."""
+    show = ROOT / "data" / "SHOW"
+    show.parent.mkdir(parents=True, exist_ok=True)
+    show.write_text("Truly.exe", encoding="utf-8")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        if not show.exists():
+            return True
+        time.sleep(0.2)
+    try:
+        show.unlink()
+    except OSError:
+        pass
+    return False
+
+
+def start(windowless: bool = False, tray: bool = False) -> int:
     forced = os.environ.get("TRULY_RELAUNCH") == "1"      # the build's start-up test takes this path too
     if not windowless and (forced or (owns_console() and os.environ.get("TRULY_NO_BROWSER") != "1")):
-        return relaunch_windowless()
+        return relaunch_windowless(("--tray",) if tray else ())
     set_title("Truly")
     say(f"Truly {version()}  -  folder: {ROOT}")
     for rel in seed_defaults():
@@ -218,6 +251,8 @@ def start(windowless: bool = False) -> int:
     port = observe_port()
     if already_running(port):
         say("Truly is already running. Opening her window.")
+        if os.environ.get("TRULY_NO_BROWSER") != "1" and ask_running_window_to_show():
+            return 0
         extra = Window(port, stop_on_close=False)
         extra.open()
         if extra.proc is not None:
@@ -234,7 +269,7 @@ def start(windowless: bool = False) -> int:
                                stderr=subprocess.STDOUT, creationflags=flags)
     job = winjob.make_job()          # kill-on-close: the dashboard and the window never outlive Truly
     winjob.assign(job, observe)
-    window = Window(port, job)
+    window = Window(port, job, hidden=start_hidden(tray))
     window.open()
 
     from jason.l0_runtime.host import Host
@@ -243,7 +278,7 @@ def start(windowless: bool = False) -> int:
     try:
         host = Host().boot()
         say(f"Truly is running (brain: {host.brain_mode}). Dashboard: http://127.0.0.1:{port}/")
-        say("To stop: close Truly's window, use its Stop button, or press Ctrl+C here.")
+        say("To stop: \"Exit Truly\" in the tray icon's menu, the window's Stop button, or Ctrl+C here.")
         host.run_until_stopped()
     except Exception:  # noqa: BLE001
         code = 1
@@ -302,6 +337,9 @@ def selfcheck() -> int:
         "dashboard script": api.STATIC / "js" / "main.js",
         "GPU voice worker": Path(qwen.__file__).with_name("qwen_worker.py"),
     }
+    if FROZEN:                                # the tray icons (ADR-0023)
+        checks["tray icon"] = BUNDLE / "assets" / "truly.ico"
+        checks["tray icon (mic on)"] = BUNDLE / "assets" / "truly-listening.ico"
     for label, path in checks.items():
         ok = path.exists()
         say(f"  {'ok ' if ok else 'BAD'} {label}: {path}")
@@ -354,7 +392,9 @@ def main(argv: list[str]) -> int:
     if cmd == "--window":
         return window_cmd(argv[1:])
     if cmd == "--run":
-        return start(windowless=True)
+        return start(windowless=True, tray="--tray" in argv[1:])
+    if cmd == "--tray":
+        return start(tray=True)
     if cmd == "--stop":
         return sentinel("STOP")
     if cmd == "--kill":
