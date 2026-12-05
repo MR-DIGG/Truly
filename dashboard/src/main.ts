@@ -49,6 +49,9 @@ const notices: Notice[] = [];
 let toolsData: any = null;
 // voice (ADR-0012): created after `schedule` exists, see below
 let toolsError = "";
+// memory (ADR-0022): facts she keeps, past conversations; the Talk view hides bubbles from before New conversation
+let memData: any = null;
+let convoAfter: string | null = null;
 
 function connectChannel(): void {
   const es = new EventSource(`${CHANNEL}/v1/stream?thread_id=main`);
@@ -435,6 +438,11 @@ function buildComposer(): HTMLElement {
     if (!text.trim()) return;
     sendToTruly(text).then(() => { if (!draftText) sayInput!.value = ""; });
   } }, sayInput, sayButton);
+  // New conversation (ADR-0022): she sums this one up for later and starts fresh.
+  const fresh = h("button", { type: "button", class: "quiet new-convo", title: "Start fresh. She sums up this conversation and remembers it.",
+    onclick: () => { convoAfter = order[order.length - 1] ?? convoAfter; post("/v1/memory/new", { thread_id: "main" }); render(); } },
+    "New conversation");
+  form.append(fresh);
   composerEl = h("div", { class: "say-wrap" }, form, buildVoiceBar(), sayNote);
   return composerEl;
 }
@@ -511,7 +519,8 @@ function convoSig(): string {
 function conversation(): HTMLElement {
   const box = h("section", { class: "convo", "aria-label": "Conversation", "aria-live": "polite" });
   const cur = currentRequest();
-  for (const rid of order.slice(-8)) {
+  const shown = order.filter((rid) => !convoAfter || rid > convoAfter).slice(-8);
+  for (const rid of shown) {
     const p = buildPipeline(rid, byRequest.get(rid) ?? []);
     const live = replies.get(rid);
     const answer = live?.text || p.nodes.find((n) => n.stage === "commit")?.summary || "";
@@ -530,7 +539,7 @@ function conversation(): HTMLElement {
         h("p", { class: `bubble ${live && !live.done ? "streaming" : ""} ${live?.error ? "err" : ""} ${answer ? "" : "pending"}` },
           answer || waiting))));
   }
-  if (!order.length) {
+  if (!shown.length) {
     box.append(h("section", { class: "empty" },
       h("h2", {}, status?.core_down ? "Truly is stopped." : "Say hello."),
       h("p", {}, status?.core_down ? "Start her by opening Truly.exe in the Truly folder."
@@ -643,6 +652,53 @@ function earlierPanel(): HTMLElement {
     h("p", { class: "hint" }, "Newest first. Open one to see every step she took."), ul);
 }
 
+let factDraft = "";
+function memoryPanel(): HTMLElement {
+  const d = memData;
+  const btn = (label: string, fn: () => void) => h("button", { class: "quiet", type: "button", onclick: fn }, label);
+  const who = (src: string) => src === "ian" ? "you told her" : "she noticed";
+  const facts = d?.facts ?? [];
+  const list = !d ? h("p", { class: "muted" }, toolsError || "Loading…")
+    : facts.length
+      ? h("ul", { class: "tools-list" }, ...facts.map((f: any) => h("li", {},
+        h("span", { class: "t-what" }, f.text), h("span", { class: "t-when" }, `${who(f.source)}, ${when(f.at)}`),
+        btn("Forget", () => post("/v1/memory/forget", { id: f.id })))))
+      : h("p", { class: "muted" }, "Nothing yet. Tell her \"remember that…\", or she'll pick things up after a conversation ends.");
+  const input = h("input", { type: "text", class: "say-input", placeholder: "Add something for her to remember", value: factDraft,
+    "aria-label": "Something for Truly to remember", maxlength: 300,
+    oninput: (e: Event) => { factDraft = (e.target as HTMLInputElement).value; } }) as HTMLInputElement;
+  const add = h("form", { class: "say", onsubmit: (e: Event) => {
+    e.preventDefault();
+    if (!factDraft.trim()) return;
+    post("/v1/memory/remember", { text: factDraft.trim() });
+    factDraft = "";
+  } }, input, h("button", { type: "submit", class: "say-send" }, "Add"));
+  const gone = d?.forgotten ?? [];
+  return h("section", { class: "panel tools-panel" }, h("h2", {}, "What she remembers"),
+    h("p", { class: "hint" }, "Facts about you she keeps in mind in every conversation. Forget anything you don't want her to keep."),
+    list, add,
+    gone.length ? h("details", {}, h("summary", {}, `Recently forgotten (${gone.length})`),
+      h("ul", { class: "tools-list" }, ...gone.map((f: any) => h("li", {},
+        h("span", { class: "t-what muted" }, f.text), btn("Bring back", () => post("/v1/memory/restore", { id: f.id })))))) : null);
+}
+
+function conversationsPanel(): HTMLElement {
+  const d = memData;
+  const rows = (d?.conversations ?? []) as any[];
+  const body = !d ? h("p", { class: "muted" }, toolsError || "Loading…")
+    : rows.length
+      ? h("ul", { class: "earlier-list" }, ...rows.map((c: any) => h("li", {},
+        h("span", { class: "e-said" }, c.open ? "This conversation" : (c.title || "A conversation")),
+        h("span", { class: "e-answer" }, c.summary || (c.open
+          ? (d.current?.summarised ? "Long one: she's keeping a summary of the start." : "Still going.")
+          : c.pending ? "She'll sum this up when she's free." : "")),
+        h("span", { class: "e-when" }, `${when(c.started_at)} · ${c.turns} message${c.turns === 1 ? "" : "s"}`))))
+      : h("p", { class: "muted" }, "Nothing yet.");
+  return h("section", { class: "panel tools-panel" }, h("h2", {}, "Past conversations"),
+    h("p", { class: "hint" }, "A conversation ends when you press New conversation or after a 2-hour break. She keeps a short summary of each."),
+    body);
+}
+
 function changesPanel(): HTMLElement {
   const d = toolsData;
   const btn = (label: string, fn: () => void) => h("button", { class: "quiet", type: "button", onclick: fn }, label);
@@ -660,8 +716,9 @@ function viewHistory(main: HTMLElement): void {
   ensureView(main, "history", ["head", "panels", "thead", "table"]);
   patch(main, "head", "head", () => h("section", { class: "page-head" }, h("h1", {}, "History"),
     h("p", {}, "What you've talked about, what she changed, and every step she took.")));
-  patch(main, "panels", historySig() + "|" + JSON.stringify(toolsData?.changes ?? null) + toolsError + toolsNote,
-    () => h("div", { class: "tools-grid" }, earlierPanel(), changesPanel()));
+  patch(main, "panels", historySig() + "|" + JSON.stringify(toolsData?.changes ?? null) + toolsError + toolsNote
+    + "|" + JSON.stringify(memData),
+    () => h("div", { class: "tools-grid" }, memoryPanel(), conversationsPanel(), earlierPanel(), changesPanel()));
   patch(main, "thead", "thead", () => {
     const search = h("input", { type: "search", placeholder: "Search what you said or what Truly answered", value: traceQuery,
       "aria-label": "Search traces", oninput: (ev: Event) => { traceQuery = (ev.target as HTMLInputElement).value; loadTraces(); } });
@@ -775,12 +832,21 @@ async function loadTools(): Promise<void> {
 }
 
 let toolsNote = "";
+async function loadMemory(): Promise<void> {
+  try {
+    const r = await fetch(`${CHANNEL}/v1/memory?thread_id=main`);
+    memData = await r.json();
+  } catch { memData = memData ?? null; }
+  schedule();
+}
+
 async function post(path: string, body: unknown): Promise<void> {
   try {
     const r = await fetch(`${CHANNEL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     toolsNote = r.ok ? "" : ((await r.json().catch(() => ({}))).error ?? `That didn't work (${r.status}).`);
   } catch { toolsNote = "Can't reach Truly's core."; }
   loadTools();
+  if (path.startsWith("/v1/memory")) loadMemory();
 }
 
 function when(ts: number | string): string {
@@ -1023,7 +1089,7 @@ window.addEventListener("hashchange", () => {
   selected = null;
   if (replay?.timer) clearTimeout(replay.timer);
   replay = null;
-  if (onHistory()) { loadTraces(); loadTools(); }
+  if (onHistory()) { loadTraces(); loadTools(); loadMemory(); }
   if (location.hash.startsWith("#/events")) frozen = [...firehose];
   if (location.hash.startsWith("#/tools")) loadTools();
   if (location.hash.startsWith("#/voice")) loadVoiceCat();
@@ -1072,6 +1138,7 @@ async function boot(): Promise<void> {
   setInterval(poll, 1500);
   setInterval(pollMetrics, 5000);
   setInterval(() => { if (location.hash.startsWith("#/tools") || onHistory()) loadTools(); }, 2500);
+  setInterval(() => { if (onHistory()) loadMemory(); }, 5000);
   pollVoice();
   setInterval(pollVoice, 3000);
   if (location.hash.startsWith("#/voice")) loadVoiceCat();
@@ -1080,7 +1147,7 @@ async function boot(): Promise<void> {
   window.addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && !typingIn() && !(document.activeElement instanceof HTMLButtonElement)) { e.preventDefault(); voice.pressTalk(); } });
   window.addEventListener("keyup", (e) => { if (e.code === "Space" && voice.state.talking) { e.preventDefault(); voice.releaseTalk(); } });
   document.addEventListener("pointerdown", () => voice.unlock(), { once: true });
-  if (onHistory()) { loadTraces(); loadTools(); }
+  if (onHistory()) { loadTraces(); loadTools(); loadMemory(); }
   if (location.hash.startsWith("#/tools")) loadTools();
   render();
 }
