@@ -135,6 +135,8 @@ class Host:
         self.actions.connections = self.connections
         self.brain = Brain(root=cfg.root, bus=self.bus, artifacts=self.artifacts, memory=self.memory, persona=self.persona,
                            gov=self.gov, actions=self.actions, models=self.supervisor, hub=self.hub)
+        # ADR-0022: the memory keeper sums up conversations and notes facts with her own model, only when she's idle.
+        self.memory.start_keeper(self.supervisor, idle=self.brain.is_idle)
         self.components += ["Perception", "Memory", "Brain", "Actions", "Governance", "PersonaStore", "Reminders",
                             "Drives", "Connections"]
         self.reminders.start()
