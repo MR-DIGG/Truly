@@ -1,5 +1,7 @@
 # Remainder — where Jason stands
 
+*Updated 2026-12-05.* **Truly stays in the tray, and can listen in the background (ADR-0023).** Closing her window hides it; right-click her tray icon and pick "Exit Truly" to stop her. Turn on "Live listening" (tray menu or the sidebar) and she listens on the PC's mic even with the window closed: say "Truly, …" and she answers out loud. She keeps the last 10 minutes of sound in memory only, and "Write out the last 10 minutes" puts it in the chat as text. The tray icon gets a red dot whenever the mic is on. "Start Truly in the tray" makes a double-click open just the icon.
+
 *Updated 2026-12-04.* **Truly's tools were rebuilt from scratch (ADR-0017) and other apps can now plug in (ADR-0018).** She can move, rename, copy, make folders, tidy empty folders, notice new drives and undo any change she made. Permissions are now folders you set to Look, Look and change, or Off. Reminders and opening apps were rebuilt; the script sandbox is gone. Connected apps can run in the background: Truly starts them with just a tray icon when she needs them and closes them when she's done (ADR-0020). Next: connect the first app (Spark Catcher or Transcriber) once its makers follow the guide.
 
 *Updated 2026-10-22, late.* **Jason now owns his voice (ADR-0014).**
