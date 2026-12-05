@@ -1,4 +1,5 @@
-"""Draws packaging/assets/truly.ico (and truly-listening.ico, the tray icon while the mic is on: ADR-0023): the dashboard's mark (black tile, a white line, a yellow dot) at icon sizes.
+"""Draws packaging/assets/truly.ico (and truly-listening.ico, the tray icon while the mic is on: ADR-0023): the dashboard's mark in the Forest colours (ADR-0019):
+a deep green tile, a cream line and a gold dot, at icon sizes.
 
     python packaging/make_icon.py      (needs Pillow; only for changing the icon, not for building)
 """
@@ -15,9 +16,10 @@ def tile(size: int) -> Image.Image:
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     u = n / 32  # the favicon's 32x32 grid
-    d.rounded_rectangle([0, 0, n - 1, n - 1], radius=6 * u, fill="#000000")
-    d.line([5 * u, 16 * u, 27 * u, 16 * u], fill="#FFFFFF", width=max(1, round(3 * u)))
-    d.ellipse([14 * u, 10 * u, 26 * u, 22 * u], fill="#FFD60A", outline="#000000", width=max(1, round(2 * u)))
+    d.rounded_rectangle([0, 0, n - 1, n - 1], radius=6 * u, fill="#16211C",
+                        outline="#2C4238", width=max(1, round(u)))
+    d.line([5 * u, 16 * u, 27 * u, 16 * u], fill="#E3E8DF", width=max(1, round(3 * u)))
+    d.ellipse([14 * u, 10 * u, 26 * u, 22 * u], fill="#D4B26A", outline="#16211C", width=max(1, round(2 * u)))
     return img.resize((size, size), Image.LANCZOS)
 
 

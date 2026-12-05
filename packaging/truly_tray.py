@@ -136,7 +136,9 @@ class Tray:
         u.RegisterClassExW(ctypes.byref(wc))
         self.hwnd = u.CreateWindowExW(0, "TrulyTray", "Truly tray", 0, 0, 0, 0, 0, None, None, hinst, None)
         self.taskbar_created = u.RegisterWindowMessageW("TaskbarCreated")
-        load = lambda p: u.LoadImageW(None, p, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)  # noqa: E731
+        u.GetSystemMetrics.argtypes, u.GetSystemMetrics.restype = [ctypes.c_int], ctypes.c_int
+        small = u.GetSystemMetrics(49) or 16                 # SM_CXSMICON: the tray's icon size at this DPI
+        load = lambda p: u.LoadImageW(None, p, IMAGE_ICON, small, small, LR_LOADFROMFILE)  # noqa: E731
         self.hicon = load(self.icon_path)
         self.hicon_listening = load(self.icon_listening_path) or self.hicon
         self._notify(NIM_ADD)

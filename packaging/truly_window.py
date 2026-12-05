@@ -209,8 +209,11 @@ def run(url: str, root: Path, title: str = "Truly", hidden: bool = False) -> int
         win.events.minimized += lambda: setattr(controls, "minimized", True)
         win.events.restored += lambda: setattr(controls, "minimized", False)
         win.events.maximized += lambda: setattr(controls, "minimized", False)
+        # The icon is passed explicitly: without it pywebview falls back to pulling the exe's icon with ExtractIconW,
+        # and Ian saw a blank window and taskbar icon (1.0.21).
+        icon = icon_paths()[0]
         webview.start(gui="edgechromium" if os.name == "nt" else None, private_mode=False,
-                      storage_path=str(profile), debug=False)
+                      storage_path=str(profile), debug=False, icon=icon if Path(icon).is_file() else None)
     except Exception as exc:  # noqa: BLE001  (WebView2 missing or broken: fall back to the browser)
         print(f"window engine failed: {exc}", file=sys.stderr)
         return NO_WINDOW

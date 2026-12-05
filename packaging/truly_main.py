@@ -172,8 +172,11 @@ class Window:
         if os.environ.get("TRULY_NO_BROWSER") == "1":
             return
         args = ("--window", self.url, "--hidden") if self.hidden else ("--window", self.url)
+        logs = ROOT / "data" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        log = open(logs / "window.log", "ab")          # tray or window problems end up here, not nowhere
         self.proc = subprocess.Popen(self_cmd(*args), cwd=str(ROOT), stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     stdout=log, stderr=subprocess.STDOUT,
                                      creationflags=NO_WINDOW if os.name == "nt" else 0)
         if self.job is not None:
             from jason.l0_runtime import winjob
