@@ -88,6 +88,29 @@ nav a[aria-current] { background: var(--panel); color: var(--you-fg); font-weigh
 
 main { padding: 8px clamp(20px, 4vw, 56px) 64px; outline: none; max-width: 76rem; }
 
+/* live listening (ADR-0023): the mic state is always visible in the sidebar */
+.live { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.live:empty { display: none; }
+.live-btn {
+  align-self: stretch; display: flex; align-items: center; gap: 9px; font: inherit; font-weight: 600; text-align: left;
+  color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; cursor: pointer;
+}
+.live-btn:hover { border-color: var(--accent); }
+.live-btn.on { border-color: var(--accent); color: var(--you-fg); }
+.live-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--fg-2); flex: none; }
+.live-btn.on .live-dot { background: #e5484d; box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.6); animation: live-pulse 2s infinite; }
+@keyframes live-pulse { 0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.55); } 70% { box-shadow: 0 0 0 7px rgba(229, 72, 77, 0); } 100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0); } }
+@media (prefers-reduced-motion: reduce) { .live-btn.on .live-dot { animation: none; } }
+.live-hint { color: var(--fg-2); font-size: 12.5px; }
+.live-hint.warn { color: var(--warn); }
+.live-link { align-self: flex-start; font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.live-link:disabled { color: var(--fg-2); cursor: default; text-decoration: none; }
+.live-opts summary { color: var(--fg-2); font-size: 12.5px; cursor: pointer; }
+.live-opts label { display: block; margin-top: 6px; font-size: 12.5px; color: var(--fg); }
+.live-opts p { margin: 6px 0 0; }
+.live-off-note { margin: 0; color: var(--fg-2); font-size: 12.5px; }
+.live-off-note:empty { display: none; }
+
 .stop {
   align-self: flex-start; font: inherit; font-size: 13px; font-weight: 600; color: var(--err); background: transparent; cursor: pointer;
   border: 1px solid var(--err); border-radius: 999px; padding: 4px 14px;

@@ -60,6 +60,8 @@ Capability(name="fs.move", effect="change", timeout_ms=60000,
 | `fs` | `recent_changes`, `undo` | look / change | The change journal. |
 | `pc` | `open` | look | A file or folder (look on it), or an app by name (apps list). Never programs or scripts. |
 | `clock` | `now`, `set_reminder`, `list_reminders`, `cancel_reminder` | look / make / change | Her own data: no target. |
+| `listen` | `transcribe` | look | ADR-0023: the last minutes of mic sound (kept in memory only while live listening is on) as text with times. Her own data: no target. |
+| `listen` | `stop` | change | ADR-0023: turn live listening off when Ian asks. She can't turn it on; Ian does, from the tray or the window. No target. |
 | `jason` | `persona.edit` | change | Living persona only, gated by L5 `PersonaGate` (ADR-0007). Internal. |
 | `jason` | `voice.edit` | change | Her own voice, refused if Ian locked it (ADR-0014). Internal. |
 | `<app id>` | `<action>` | as declared | A connected app's action, when Ian has turned the app on (ADR-0018). |

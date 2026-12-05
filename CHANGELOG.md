@@ -3,6 +3,11 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-05
+- **Truly lives in the tray and can listen in the background (ADR-0023).** Ian: "stay up in the background until exited from icon… a live monitoring mode… record maybe 10 minutes of audio… transcribe at request."
+  - Tray icon (`packaging/truly_tray.py`, Win32 via ctypes): closing the window hides it; "Exit Truly" stops her. Start in a window or tray only (`data/app-settings.json` `start_in`, or `Truly.exe --tray`). A second double-click shows the running window (`data/SHOW`).
+  - Live listening on the PC's own mic and speakers (`voice/listening.py`, `voice/winaudio.py`, winmm via ctypes), working with the window closed; answers when "Truly" is in the first words, "Truly?" alone opens 8 s for the question; talk not for her is let go early. Visible in the tray icon, the sidebar and Windows' mic mark. Remembered across restarts.
+  - The last `[live] keep_minutes` (10) of mic sound kept in memory only; "write it out" from the tray, the sidebar, or L4 `listen.transcribe`. New L4 `listen.stop`. Routes `GET/POST /v1/live`, `POST /v1/live/transcribe`.
+  - Events `voice.live.started|stopped|wake|transcript.completed`.
 - **Short-term and long-term memory (ADR-0022).** Ian: "Definitely some sort of long vs short memory."
   - Conversations are real sessions: they end after a 2-hour pause or with the new **New conversation** button. Old turns are split into sessions on first start.
   - Short-term: the last 12 turns plus a running summary of a long conversation's start.

@@ -28,6 +28,7 @@ class Config:
     fake_brain: bool = True
     fake_brain_interval_s: float = 4.0
     voice_enabled: bool = True
+    live_keep_minutes: float = 10.0     # ADR-0023: minutes of mic sound kept in memory while live listening is on
     data_cap_gb: float = 10.0
     disk_low_gb: float = 15.0
     sources: list[str] = field(default_factory=lambda: ["defaults"])
@@ -85,6 +86,11 @@ def load(root: Path | None = None) -> Config:
         cfg.fake_brain = bool(fb.get("enabled", cfg.fake_brain))
         cfg.fake_brain_interval_s = float(fb.get("interval_s", cfg.fake_brain_interval_s))
         cfg.voice_enabled = bool(data.get("voice", {}).get("enabled", cfg.voice_enabled))
+        try:
+            cfg.live_keep_minutes = max(0.5, min(60.0, float(data.get("live", {}).get("keep_minutes",
+                                                                                       cfg.live_keep_minutes))))
+        except (TypeError, ValueError):
+            pass
     env = os.environ
     if "JASON_OBSERVE_PORT" in env:
         cfg.observe_port = int(env["JASON_OBSERVE_PORT"])

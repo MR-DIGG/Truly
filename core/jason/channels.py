@@ -30,6 +30,10 @@ POST /v1/voice/lock    {"locked"}        → whether Jason may change his voice
 POST /v1/voice/revert  {"version"}       → back to one of Jason's earlier voices (0 = home)
 POST /v1/voice/set     {"scope", "description"} → change the current voice now, like Jason would
 
+GET  /v1/live                     live listening (ADR-0023): on/off, mic state, how much sound is kept, start-up mode
+POST /v1/live  {"on"?, "keep_audio"?, "start_in"?: window|tray}
+POST /v1/live/transcribe {"minutes"?}  → write out the kept sound as text (also posted in the chat)
+
 While Truly is waiting on a permission question, typing "yes", "no" or "always" answers it.
 
 Loopback only (ADR-0009). Every request passes the local guard (ADR-0013 §1): the Host must be this PC, a
@@ -146,6 +150,8 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
                 return self._voice_socket()
             if u.path == "/v1/voice/status":
                 return self._json(voice.rt.status() if voice else {"state": "unavailable", "reason": "voice is off"})
+            if u.path == "/v1/live":
+                return self._json(live_view())
             if u.path in ("/v1/voice/profile", "/v1/voice/catalog"):
                 if not voice:
                     return self._json({"error": "voice is off"}, 404)
@@ -191,6 +197,8 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
                 return self._json(reply, code)
             if u.path in ("/v1/places", "/v1/apps", "/v1/changes/undo") or u.path.startswith("/v1/connections/"):
                 return self._settings(u.path, body)
+            if u.path in ("/v1/live", "/v1/live/transcribe"):
+                return self._live_post(u.path, body)
             if u.path.startswith("/v1/voice/") and u.path != "/v1/voice/status":
                 return self._voice_post(u.path.rsplit("/", 1)[1], body)
             if u.path.startswith("/v1/memory/"):
@@ -301,6 +309,29 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
                 return self._json({"error": str(exc)}, 400)
             return self._json({"error": "unknown endpoint"}, 404)
 
+        def _live_post(self, path: str, body: dict):
+            """ADR-0023: Ian turning live listening on or off, or asking for the kept sound as text."""
+            live = getattr(voice, "live", None) if voice else None
+            settings = getattr(voice, "settings", None) if voice else None
+            if body.get("start_in") in ("window", "tray") and settings is not None:
+                settings.update(start_in=body["start_in"])
+            if live is None:
+                return self._json({**live_view(), "error": "voice is off"}, 409)
+            if path == "/v1/live/transcribe":
+                minutes = body.get("minutes")
+                try:
+                    minutes = None if minutes in (None, "") else max(0.1, min(float(minutes), live.keep_minutes))
+                    return self._json(live.transcribe(minutes, by="ian", tell=True))
+                except (TypeError, ValueError):
+                    return self._json({"error": "minutes must be a number"}, 400)
+                except RuntimeError as exc:
+                    return self._json({"error": str(exc)}, 409)
+            if "keep_audio" in body:
+                live.set_keep(bool(body["keep_audio"]))
+            if "on" in body:
+                live.set(bool(body["on"]), by="ian")
+            return self._json(live_view())
+
         def _bytes(self, data: bytes, ctype: str, headers: dict | None = None):
             self.send_response(200)
             self._cors()
@@ -364,6 +395,14 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
         hub.send(th, {"type": "answered", "request_id": item.get("request_id"),
                       "tool_request_id": item["tool_request_id"], "answer": ans})
         return True
+
+    def live_view() -> dict:
+        live = getattr(voice, "live", None) if voice else None
+        settings = getattr(voice, "settings", None) if voice else None
+        out = live.status() if live is not None else {"on": False, "state": "unavailable",
+                                                      "reason": "voice is off", "keep_audio": False}
+        out["start_in"] = settings.get("start_in", "window") if settings is not None else "window"
+        return out
 
     def tools_view() -> dict:
         from jason.l4_action import EFFECT_WORDS, INTERNAL

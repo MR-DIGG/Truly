@@ -1,4 +1,4 @@
-"""The clock, reminders and opening things (ADR-0017 §5): rebuilt on the places model.
+"""The clock, reminders, opening things (ADR-0017 §5) and her live-listening controls (ADR-0023).
 
 Reminders are Truly's own data (no target, always allowed). Opening a file or folder needs 'look' on it;
 opening an app by name needs it on the apps list, or Ian's yes.
@@ -65,6 +65,37 @@ def cancel_reminder(args, ctx):
     return f"Cancelled the reminder: {r['text']}", f"OK. Cancelled {r['id']}: {r['text']}"
 
 
+def _live(ctx):
+    live = ctx.services.get("live")
+    if live is None:
+        raise ToolError("live listening isn't available (her voice is off)")
+    return live
+
+
+def transcribe_recent(args, ctx):
+    """ADR-0023: the sound kept from live listening, as text with times."""
+    live = _live(ctx)
+    if not live.keep:
+        raise ToolError("Ian has keeping recent sound turned off, so there's nothing to transcribe")
+    if live.ring.seconds < 0.5:
+        raise ToolError("nothing kept yet: the last minutes are only kept while live listening is on")
+    minutes = args.get("minutes")
+    try:
+        r = live.transcribe(None if minutes in (None, "") else float(minutes), by="Truly")
+    except RuntimeError as exc:
+        raise ToolError(str(exc)) from None
+    return r["summary"], (r["text"] or "(no speech in that stretch)") + \
+        f"\n\n(from {r['from']}, {r['audio_s'] / 60:.1f} minutes of sound)"
+
+
+def stop_listening(args, ctx):
+    live = _live(ctx)
+    was = live.status()["on"]
+    live.set(False, by="Truly")
+    return ("Stopped live listening" if was else "Live listening was already off"), \
+        "OK. The microphone is off. Ian can turn it back on from the tray icon or the window."
+
+
 def _resolve_open(args, root, services=None):
     t = str(args["target"]).strip()
     if looks_like_path(t):
@@ -108,4 +139,10 @@ def capabilities() -> list[Capability]:
         C("pc.open", "look", 5000, "Open a file or folder in its usual app, or start an app by name "
           "(notepad, calc, explorer, mspaint…).", {"target": ("str", True, "path, or app name")}, [], open_thing,
           _resolve_open, executor="os", ask_words="open {target}"),
+        C("listen.transcribe", "look", 300000, "Write out what the microphone heard in the last few minutes "
+          "(kept only while live listening is on, up to 10 minutes). Use when Ian asks what was said a moment ago.",
+          {"minutes": ("num", False, "how many recent minutes (default: all that's kept)")},
+          handler=transcribe_recent),
+        C("listen.stop", "change", 2000, "Turn live listening (the background microphone) off, when Ian asks.",
+          handler=stop_listening),
     ]

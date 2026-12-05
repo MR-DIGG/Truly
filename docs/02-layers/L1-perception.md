@@ -46,7 +46,11 @@ percept.turn.ended         { request_id, silence_ms, semantic_confidence }
 percept.bargein            { thread_id, during_request_id }
 percept.normalized         { request_id, percept_summary, hints[] }
 percept.coalesced          { request_id, merged_count }
-percept.rejected           { channel, reason }                         (malformed / oversized)
+percept.rejected           { channel, reason }                         (malformed / oversized / not addressed to Truly)
+voice.live.started         { by, wake, keep_minutes }                  (ADR-0023: the PC's own mic is on)
+voice.live.stopped         { by, reason }                              (level warn when the mic failed)
+voice.live.wake            { request_id, text, follow_up_s }           ("Truly?" on its own: the next thing said is for her)
+voice.live.transcript.completed { request_id, by, audio_s, lines, chars, duration_ms, summary }
 ```
 
 ## 6. Failure modes and degradation

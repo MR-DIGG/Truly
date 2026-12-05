@@ -178,7 +178,18 @@ class Host:
         rt.start()
         out.start()
         self.components.append("Voice")
-        return SimpleNamespace(rt=rt, out=out, ctl=ctl, designer=Designer(rt, ctl))
+        # ADR-0023: listening on the PC's own mic in the background, and the last minutes of sound kept to transcribe
+        from jason.voice.listening import LiveListening
+
+        from .appsettings import AppSettings
+        settings = AppSettings(self.cfg.data_dir / "app-settings.json")
+        live = LiveListening(rt, out, self.perception, self.brain, self.bus, settings=settings,
+                             keep_minutes=self.cfg.live_keep_minutes,
+                             notify=lambda text: self._say("notice", text, source="listening"))
+        self.actions.services["live"] = live
+        live.resume()
+        self.components.append("LiveListening")
+        return SimpleNamespace(rt=rt, out=out, ctl=ctl, designer=Designer(rt, ctl), live=live, settings=settings)
 
     def _reminder_fired(self, r: dict) -> None:
         """ADR-0011 §5: an event for the trace, and a message in the chat (the dashboard shows a notification)."""
@@ -219,6 +230,7 @@ class Host:
     def status(self) -> dict:
         return {"brain": self.brain_mode, "missing": self.missing, "models": dict(self.supervisor.status),
                 "voice": self.voice.rt.status() if self.voice else {"state": "off"},
+                "live": self.voice.live.status() if self.voice else {"on": False, "state": "off"},
                 "busy": self.brain.busy, "queued": self.brain.queue.qsize(), "persona_version": self.persona.version,
                 "profile": self.hardware.profile if self.hardware else None}
 
@@ -284,6 +296,7 @@ class Host:
         if getattr(self, "connections", None):
             self.connections.stop()      # closes the apps she started in the background (ADR-0020)
         if getattr(self, "voice", None):
+            self.voice.live.stop()
             self.voice.out.stop()
         if getattr(self, "brain", None):
             self.brain.stop()

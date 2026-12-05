@@ -1075,6 +1075,68 @@ window.addEventListener("hashchange", () => {
     render();
 });
 function onHistory() { return location.hash.startsWith("#/history") || location.hash.startsWith("#/traces"); }
+let live = null;
+let liveSig = "";
+let liveBusy = "";
+async function pollLive() {
+    try {
+        live = await (await fetch(`${CHANNEL}/v1/live`)).json();
+    }
+    catch {
+        live = null;
+    }
+    renderLive();
+}
+async function postLive(path, body, busy = "") {
+    liveBusy = busy;
+    renderLive();
+    try {
+        const r = await fetch(`${CHANNEL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const j = await r.json();
+        if (path === "/v1/live")
+            live = j;
+        else if (j.error)
+            alertLive(j.error);
+    }
+    catch { /* the core is down; the next poll says so */ }
+    liveBusy = "";
+    await pollLive();
+}
+let liveNote = "";
+function alertLive(text) { liveNote = text; renderLive(); window.setTimeout(() => { liveNote = ""; renderLive(); }, 6000); }
+function renderLive() {
+    const box = $("#live");
+    if (!box)
+        return;
+    const L = live;
+    const mins = L?.keep_minutes ?? 10;
+    const sig = JSON.stringify([L?.on, L?.state, L?.reason, L?.keep_audio, L?.transcribing, L?.start_in, liveBusy, liveNote,
+        L ? Math.min(Math.floor((L.buffer_s ?? 0) / 60), mins) : -1]);
+    if (sig === liveSig)
+        return;
+    liveSig = sig;
+    if (!L || L.state === "unavailable") {
+        box.replaceChildren(h("p", { class: "live-off-note" }, L?.reason ? `Live listening needs her voice (${L.reason}).` : ""));
+        return;
+    }
+    const on = L.on;
+    const kept = Math.min(Math.round((L.buffer_s ?? 0) / 60), mins);
+    const parts = [
+        h("button", { type: "button", class: `live-btn ${on ? "on" : ""}`, "aria-pressed": on ? "true" : "false",
+            title: on ? "Truly is listening on this PC's microphone, even with this window closed. Click to turn the mic off."
+                : "Let Truly listen on this PC's microphone in the background, and answer when you say her name.",
+            onclick: () => postLive("/v1/live", { on: !on }) }, h("span", { class: "live-dot", "aria-hidden": "true" }), on ? (L.state === "starting" ? "Mic starting…" : "Mic on: listening") : "Live listening off"),
+        on ? h("span", { class: "live-hint" }, "Say \"Truly\" and then your question.") : null,
+        L.state === "error" && L.reason ? h("span", { class: "live-hint warn" }, `The mic stopped: ${L.reason}`) : null,
+        on && L.keep_audio ? h("button", { type: "button", class: "live-link", disabled: !!(L.transcribing || liveBusy),
+            onclick: () => postLive("/v1/live/transcribe", {}, "transcribe") }, L.transcribing || liveBusy === "transcribe" ? "Writing it out…" : `Write out the last ${kept || mins} min`) : null,
+        liveNote ? h("span", { class: "live-hint warn" }, liveNote) : null,
+        h("details", { class: "live-opts" }, h("summary", {}, "Listening and start-up"), h("label", {}, h("input", { type: "checkbox", checked: L.keep_audio,
+            onchange: (e) => postLive("/v1/live", { keep_audio: e.target.checked }) }), ` Keep the last ${mins} minutes of sound (in memory only) so she can write it out`), h("label", {}, h("input", { type: "checkbox", checked: L.start_in === "tray",
+            onchange: (e) => postLive("/v1/live", { start_in: e.target.checked ? "tray" : "window" }) }), " Start Truly in the tray (no window until you click her icon)"), h("p", { class: "live-hint" }, "Closing this window keeps Truly running in the tray. Right-click her icon to exit.")),
+    ];
+    box.replaceChildren(...parts.filter((n) => n !== null));
+}
 let stopArmed = 0;
 function wireStop() {
     const btn = $("#stop");
@@ -1129,6 +1191,8 @@ async function boot() {
         loadMemory(); }, 5000);
     pollVoice();
     setInterval(pollVoice, 3000);
+    pollLive();
+    setInterval(pollLive, 2000);
     if (location.hash.startsWith("#/voice"))
         loadVoiceCat();
     // hold Space to talk (when not typing)

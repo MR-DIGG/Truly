@@ -1,4 +1,4 @@
-"""Draws packaging/assets/truly.ico: the dashboard's mark (black tile, a white line, a yellow dot) at icon sizes.
+"""Draws packaging/assets/truly.ico (and truly-listening.ico, the tray icon while the mic is on: ADR-0023): the dashboard's mark (black tile, a white line, a yellow dot) at icon sizes.
 
     python packaging/make_icon.py      (needs Pillow; only for changing the icon, not for building)
 """
@@ -21,9 +21,24 @@ def tile(size: int) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
+def listening(size: int) -> Image.Image:
+    """The same tile with a red "mic on" dot in the top-right corner, big enough to see at 16 px."""
+    img = tile(size).resize((size * 4, size * 4), Image.LANCZOS)
+    d = ImageDraw.Draw(img)
+    n = size * 4
+    r = n * 0.25
+    cx, cy = n - r - n * 0.02, r + n * 0.02
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="#E5484D", outline="#FFFFFF", width=max(1, round(n / 40)))
+    return img.resize((size, size), Image.LANCZOS)
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     big = tile(256)
     big.save(OUT / "truly.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     big.save(OUT / "truly.png")
     print("wrote", OUT / "truly.ico")
+    sizes = [16, 24, 32, 48, 64, 128, 256]
+    imgs = [listening(n) for n in sizes]
+    imgs[-1].save(OUT / "truly-listening.ico", sizes=[(n, n) for n in sizes], append_images=imgs[:-1])
+    print("wrote", OUT / "truly-listening.ico")
