@@ -55,6 +55,8 @@
           "fs.change.undone",
           "fs.drive.added",
           "fs.drive.removed",
+          "fs.map.built",
+          "fs.map.failed",
           "memory.correct",
           "memory.extract.completed",
           "memory.extract.started",
@@ -863,6 +865,49 @@
       },
       "required": [
         "drive"
+      ],
+      "additionalProperties": true
+    },
+    "fs.map.built": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0030-finding-things-from-ians-words.md",
+      "type": "object",
+      "properties": {
+        "places": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "items",
+        "places"
+      ],
+      "additionalProperties": true
+    },
+    "fs.map.failed": {
+      "x-layer": "L4",
+      "x-source": "docs/05-decisions/ADR-0030-finding-things-from-ians-words.md",
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "error"
       ],
       "additionalProperties": true
     },

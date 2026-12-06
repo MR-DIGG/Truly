@@ -140,6 +140,7 @@ class Host:
         self.components += ["Perception", "Memory", "Brain", "Actions", "Governance", "PersonaStore", "Reminders",
                             "Drives", "Connections"]
         self.reminders.start()
+        self.actions.services["namemap"].start()   # ADR-0030: the map of names, built in the background
         self.drives.start()
         self.connections.start()
         self.voice = self._boot_voice()
@@ -293,6 +294,7 @@ class Host:
             self.reminders.stop()
         if getattr(self, "drives", None):
             self.drives.stop()
+            self.actions.services["namemap"].stop()
         if getattr(self, "connections", None):
             self.connections.stop()      # closes the apps she started in the background (ADR-0020)
         if getattr(self, "voice", None):

@@ -22,7 +22,7 @@ from typing import Callable
 from jason.l7_governance import canon, covers
 
 from .base import Capability, ToolError, ToolResult
-from .files import TIER_WORDS, name_tier
+from . import findwords as fw
 
 # capability -> [(arg, mode, want_dir)]
 #   exists: must be a real thing     dest: a folder to go into, or a new full path     new: a new thing to make
@@ -155,17 +155,17 @@ class Locator:
             kids = [e for e in os.scandir(folder) if want_dir is None or e.is_dir() == want_dir]
         except OSError:
             return None
-        same = [canon(e.path) for e in kids if name_tier(name, e.name) == 4 and not self.gov.off_limits(canon(e.path))]
+        same = [canon(e.path) for e in kids if fw.same_name(name, e.name) and not self.gov.off_limits(canon(e.path))]
         return same[0] if len(same) == 1 else None
 
     def locate(self, value: str, *, want_dir: bool | None, effect: str) -> str:
-        if not _looks_like_path(value):        # a bare name ("recording data"): search for it, starting in Home
+        if not _looks_like_path(value):        # plain words ("the recording data folder"): search for them
             return self._search(value.strip(), None, want_dir, effect)
         p = Path(canon(value, self.root))
         if p.exists():
             return str(value)
         anc, missing = _ancestor(p)
-        # 1. fix the path part by part, against what's really there
+        # 1. each missing part may just be spelled differently from what's really in the folder above
         cur, ok = anc, True
         for i, part in enumerate(missing):
             twin = self._twin(cur, part, want_dir=None if i < len(missing) - 1 else want_dir)
@@ -177,28 +177,41 @@ class Locator:
             found = canon(cur)
             self.notes.append(f"(found '{p.name}' at {found})")
             return found
-        # 2. search by name, widening until something turns up
-        return self._search(p.name or str(value), anc, want_dir, effect)
+        # 2. the parts that don't exist are her reading of Ian's words, not a fact: search for those words — the
+        #    last two parts together first ("Manifest Studio/backups"), then the last part alone ("recording_data"
+        #    after a guessed "Downloads")
+        missing = [m for m in missing if not re.match(r"^[A-Za-z]:$", m)] or [p.name or str(value)]
+        tries = list(dict.fromkeys([" ".join(missing[-2:]), missing[-1]]))
+        for n, words in enumerate(tries):
+            try:
+                return self._search(words, anc, want_dir, effect)
+            except ToolError:
+                if n == len(tries) - 1:
+                    raise
+        raise ToolError(f"{value} doesn't exist")
 
-    def _search(self, name: str, anc: Path | None, want_dir: bool | None, effect: str) -> str:
+    def _search(self, words: str, anc: Path | None, want_dir: bool | None, effect: str) -> str:
+        """Ian's words against everything she may look in, widening: nearest real folder → her places → Home.
+        Each search is a real fs.find call (permission-checked, audited, evented)."""
+        if want_dir is not None and not any(w in fw.WANT_DIR | fw.WANT_FILE for w in fw.words_of(words)):
+            words += " folder" if want_dir else " file"
         home = canon(self.home)
         roots: list[str] = []
         a = canon(anc) if anc is not None else ""
         if anc is not None and anc.parent != anc and a != home and self.gov.readable(a):
-            roots.append(a)                    # the nearest folder that exists, if she may already look there
-        # the folders Ian already lets her look in (no question needed), then all of Home (asks once if needed)
+            roots.append(a)
         for pl in self.gov.places.listing():
             if pl.get("level") in ("look", "change") and not self.gov.own_folder_locked(canon(pl["path"])) \
                     and not any(covers(r, pl["path"]) for r in roots):
                 roots.append(pl["path"])
         if not any(covers(r, home) for r in roots):
             roots.append(home)
-        looked, denied, checked = [], [], 0
-        kind = "folder" if want_dir is True else "file" if want_dir is False else ""
+        looked, denied, checked, closest = [], [], 0, []
+        strict = effect in ("change", "remove", "app")
         for r in roots:
             if any(covers(x, r) for x in looked):
                 continue
-            res = self._find({"name": name, "folder": r, **({"kind": kind} if kind else {})})
+            res = self._find({"name": words, "folder": r})
             if res.denied:
                 denied.append(f"{r} ({res.error})")
                 continue
@@ -206,20 +219,22 @@ class Locator:
                 continue
             looked.append(r)
             checked += int(res.data.get("scanned", 0))
-            matches = res.data.get("matches") or []
-            if not matches:
-                continue
-            best = matches[0][0]
-            top = [m for t, m in matches if t == best]
-            if len(top) > 1:
-                raise ToolError(f"there's more than one '{name}': " + "; ".join(top[:6])
-                                + ". Ask Ian which one he means (or use the full path if the job makes it clear).")
-            if best < 3 and effect in ("change", "remove", "app"):
-                raise ToolError(f"there's nothing called exactly '{name}'. The closest is {top[0]} "
-                                f"({TIER_WORDS[best]}). If that's the one, use that full path.")
-            self.notes.append(f"(found '{name}' at {top[0]}" + ("" if best == 4 else f", {TIER_WORDS[best]}") + ")")
-            return top[0]
+            kind, best, ranked = res.data["kind"], res.data["best"], res.data["ranked"]
+            if kind == "one":
+                score = ranked[0][0] if ranked and ranked[0][1] == best[0] else next(
+                    (sc for sc, pth in ranked if pth == best[0]), 0)
+                if strict and score < fw.CLEAR:
+                    raise ToolError(f"nothing matches '{words}' well enough to change it on a guess. The closest is "
+                                    f"{best[0]}. If that's the one, use that full path.")
+                self.notes.append(f"(found '{words}' at {best[0]})")
+                return best[0]
+            if kind == "choose":
+                raise ToolError(f"several things fit '{words}' about equally: " + "; ".join(best[:5])
+                                + ". Look inside them if that settles which one Ian means; otherwise ask him, "
+                                "naming them.")
+            closest += ranked[:2]
         where = ", ".join(looked) or "nowhere"
         no = f" I couldn't look in {', '.join(denied)}." if denied else ""
-        raise ToolError(f"I looked for anything named like '{name}' in {where} ({checked} items checked) and found "
-                        f"nothing.{no} Tell Ian plainly and ask where it is. Don't make it.")
+        near = f" Closest: {'; '.join(p for _s, p in closest[:3])}." if closest else ""
+        raise ToolError(f"I looked for '{words}' in {where} ({checked} items checked) and nothing fits.{no}{near} "
+                        "Tell Ian plainly and ask where it is. Don't make it.")

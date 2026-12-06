@@ -24,6 +24,7 @@ from . import basics, files
 from .base import EFFECT_WORDS, Capability, ToolCtx, ToolError, ToolResult  # noqa: F401 — re-exported
 from .journal import Journal
 from .locate import Locator
+from .namemap import NameMap
 
 ASK_ANSWERS = ("once", "always", "deny")
 
@@ -189,7 +190,10 @@ class Actions:
         self.artifacts = artifacts
         self.journal = Journal(self.data_dir / "journal.ndjson")
         self.services = {"reminders": reminders, "opener": opener, "journal": self.journal, "drives": drives,
-                         "connections": connections, "home": Path.home()}   # tests point "home" at a temp folder
+                         "connections": connections, "home": Path.home(),   # tests point "home" at a temp folder
+                         "namemap": NameMap(self.data_dir / "namemap.sqlite", gov,
+                                            publish=lambda t, p, level="info": bus.publish(t, p, level=level),
+                                            refresh_s=float(gov.policy.get("find", {}).get("refresh_s", 1800)))}
         self.asks = Asks()
         self.waited_s: dict[str, float] = {}  # request id -> seconds spent waiting for Ian (not her working time)
         self.asker: Callable[[str, dict], None] | None = None   # set by the brain: shows the question to Ian
@@ -417,6 +421,15 @@ class Actions:
         pub("tool.completed", {"tool_request_id": tid, "ok": True, "duration_ms": ms, "output_summary": summary[:300],
                                "artifacts": [a["hash"] for a in arts], "usage": {"duration_ms": ms},
                                "summary": summary[:140]}, artifacts=arts or None)
+        nm = self.services.get("namemap")
+        if nm is not None and cap.effect in ("make", "change", "remove") and cap.source == "built in":
+            for _k, v, _e, _key in targets:       # what she changed is findable straight away (ADR-0030)
+                if _k == "path":
+                    try:
+                        nm.touch(str(v))
+                        nm.touch(str(Path(str(v)).parent))
+                    except Exception:  # noqa: BLE001 — the map is a speed-up, never a reason to fail
+                        pass
         if cap.name == "fs.undo" and isinstance(extra, dict):
             pub("fs.change.undone", {"change_id": extra["id"], "actor": "ian" if request_id.startswith("ian-") else "truly",
                                      "summary": summary[:140]})

@@ -28,6 +28,8 @@ export const LAYER_OF = {
     "fs.change.undone": "L4",
     "fs.drive.added": "L4",
     "fs.drive.removed": "L4",
+    "fs.map.built": "L4",
+    "fs.map.failed": "L4",
     "memory.correct": "L2",
     "memory.extract.completed": "L2",
     "memory.extract.started": "L2",

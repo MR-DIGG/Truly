@@ -29,6 +29,8 @@ export type EventType =
   | "fs.change.undone"
   | "fs.drive.added"
   | "fs.drive.removed"
+  | "fs.map.built"
+  | "fs.map.failed"
   | "memory.correct"
   | "memory.extract.completed"
   | "memory.extract.started"
@@ -167,6 +169,8 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "fs.change.undone": "L4",
   "fs.drive.added": "L4",
   "fs.drive.removed": "L4",
+  "fs.map.built": "L4",
+  "fs.map.failed": "L4",
   "memory.correct": "L2",
   "memory.extract.completed": "L2",
   "memory.extract.started": "L2",
@@ -490,6 +494,20 @@ export interface FsDriveAddedPayload {
 export interface FsDriveRemovedPayload {
   drive: string;
   label?: unknown;
+  summary?: string;
+}
+
+/** fs.map.built (L4) */
+export interface FsMapBuiltPayload {
+  places: number;
+  items: number;
+  duration_ms?: number;
+  summary?: string;
+}
+
+/** fs.map.failed (L4) */
+export interface FsMapFailedPayload {
+  error: string;
   summary?: string;
 }
 
