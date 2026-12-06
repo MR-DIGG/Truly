@@ -264,10 +264,15 @@ class TestConnections(unittest.TestCase):
             note = {"name": "idea_due", "message": "Your lamp idea is due today."}
             self.assertEqual(post("/v1/connections/spark_catcher/notice", note)[0], 409, "off: not yet")
             self.assertEqual(post("/v1/connections/set", {"id": "spark_catcher", "on": True}, secret="")[0], 200)
+            quiet = post("/v1/connections/spark_catcher/notice", note)
+            self.assertEqual(quiet[0], 200)
+            self.assertFalse(quiet[1]["shown"], "notes are off until Ian lets the app send them")
+            self.assertEqual(self.notices, [])
+            self.assertEqual(post("/v1/connections/notices", {"id": "spark_catcher", "on": True}, secret="")[0], 200)
             self.assertEqual(post("/v1/connections/spark_catcher/notice", note, secret="wrong")[0], 403)
             self.assertEqual(post("/v1/connections/spark_catcher/notice", note, origin="http://evil.example")[0], 403)
             self.assertEqual(post("/v1/connections/spark_catcher/notice", {"name": "made_up", "message": "x"})[0], 400)
-            self.assertEqual(post("/v1/connections/spark_catcher/notice", note), (200, {"ok": True}))
+            self.assertEqual(post("/v1/connections/spark_catcher/notice", note), (200, {"ok": True, "shown": True}))
             self.assertEqual(self.notices, [("spark_catcher", "idea_due", "Your lamp idea is due today.")])
             ev = [e for e in rig.events if e["type"] == "connection.notified"][-1]
             self.assertEqual(ev["payload"]["message"], "Your lamp idea is due today.")

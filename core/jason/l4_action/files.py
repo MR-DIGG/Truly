@@ -9,6 +9,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+import re
 import shutil
 import time
 from datetime import datetime
@@ -185,13 +186,18 @@ def read(args, ctx):
     return summary, f"{p}\n---\n{text[:READ_CHARS]}" + ("\n---\n(cut: only the first part is shown)" if cut else "")
 
 
+def _squash(name: str) -> str:
+    return re.sub(r"[\s_\-]+", "", name)
+
+
 def search(args, ctx):
     root = _p(ctx, "folder")
     if not root.is_dir():
         raise ToolError(f"{root} isn't a folder")
     pattern = (args.get("name") or "*").lower()
-    if not any(c in pattern for c in "*?["):
-        pattern = f"*{pattern}*"
+    loose = not any(c in pattern for c in "*?[")
+    if loose:  # "recording_data" finds "Recording Data": capitals, spaces, dashes and underscores don't matter
+        pattern = f"*{_squash(pattern)}*"
     needle = (args.get("text") or "").lower()
     found, scanned, t0, stopped = [], 0, time.monotonic(), ""
     for dirpath, dirnames, filenames in os.walk(root):
@@ -202,7 +208,7 @@ def search(args, ctx):
             if scanned > SEARCH_MAX_FILES or time.monotonic() - t0 > SEARCH_BUDGET_S:
                 stopped = "stopped early (too many files); try a smaller folder"
                 break
-            if not fnmatch.fnmatch(fn.lower(), pattern):
+            if not fnmatch.fnmatch(_squash(fn.lower()) if loose else fn.lower(), pattern):
                 continue
             full = os.path.join(dirpath, fn)
             if ctx.gov.off_limits(canon(full)):

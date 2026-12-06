@@ -906,8 +906,13 @@ function viewTools(main: HTMLElement): void {
             a.effect === "remove" ? h("span", { class: "muted" }, "Asks first")
               : h("select", { "aria-label": `Rule for ${a.name}`, onchange: (e: Event) => post("/v1/connections/rule", { id: c.id, action: a.name, rule: (e.target as HTMLSelectElement).value }) },
                 ...["always", "ask"].map((r) => h("option", { value: r, selected: a.rule === r }, RULE_WORDS[r]))))))),
+        c.notices.length && c.state === "on" ? h("p", { class: "hint" }, c.notices_on
+          ? "It may put short notes in my window (it can't make me do anything)."
+          : "Its notes are off: it only answers when I ask it something.") : null,
         h("div", { class: "ask-btns" }, c.state === "on" ? btn("Turn off", () => post("/v1/connections/set", { id: c.id, on: false }))
-          : btn(c.state === "off" ? "Turn on" : "Approve and turn on", () => post("/v1/connections/set", { id: c.id, on: true }), "ask-yes")))))
+          : btn(c.state === "off" ? "Turn on" : "Approve and turn on", () => post("/v1/connections/set", { id: c.id, on: true }), "ask-yes"),
+          c.notices.length && c.state === "on" ? btn(c.notices_on ? "Turn its notes off" : "Let it send notes",
+            () => post("/v1/connections/notices", { id: c.id, on: !c.notices_on })) : null))))
       : h("p", { class: "muted" }, "No apps yet. An app connects by putting its truly-connection.toml in ", h("code", {}, conns.folder ?? "connections"), "/<app>/.");
     const problems = conns.problems?.length
       ? h("ul", { class: "tools-list" }, ...conns.problems.map((p: any) => h("li", { class: "lvl-warn" }, h("code", {}, p.folder), ` ${p.reason}`)))

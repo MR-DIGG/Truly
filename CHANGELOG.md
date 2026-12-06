@@ -2,6 +2,13 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-06
+- **Honest replies, and apps only speak when asked (ADR-0024).** Ian: "she said she did something that she didnt do", "she was supposed to be controlling them", "I really want her to not fail".
+  - L3 keeps a record of every tool call in a request and feeds it to the draft as DONE / NOT DONE. A reply that claims an action no tool did, or names a file no tool showed, is replaced with a plain account of what happened (`grounded_fallback`).
+  - Prompts: act v3 (search before using a path, retry with the real one, finish every part, check), draft v3, critique v3 (admitting what wasn't done passes; never ask her to claim it was).
+  - `fs.search` plain names ignore capitals, spaces, dashes and underscores. Tool calls per step 6 → 10.
+  - App notices are off per app until Ian picks "Let it send notes" (`POST /v1/connections/notices`); a quiet notice gets `{"ok": true, "shown": false}`.
+
 ## 2026-12-05
 - **Icon fix.** Ian: "truly still has no icon." The window and taskbar now get Truly's icon explicitly (pywebview's own fallback came up blank); the tray loads the small icon size; the icon is redrawn in the Forest colours (green tile, cream line, gold dot). The window process now logs to `data/logs/window.log`.
 - **Truly lives in the tray and can listen in the background (ADR-0023).** Ian: "stay up in the background until exited from icon… a live monitoring mode… record maybe 10 minutes of audio… transcribe at request."

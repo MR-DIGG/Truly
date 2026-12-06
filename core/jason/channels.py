@@ -11,6 +11,7 @@ POST /v1/places           {"path", "level": look|change|off|none}   (ADR-0017; n
 POST /v1/apps             {"app", "allowed"}              apps she may open without asking
 POST /v1/changes/undo     {"id"?}                         undo one of her changes (through L4, like she would)
 POST /v1/connections/set  {"id", "on"}                    turn a connected app on or off (ADR-0018)
+POST /v1/connections/notices {"id", "on"}                 let an app put notes in her window (off by default)
 POST /v1/connections/rule {"id", "action", "rule": ask|always|default}
 POST /v1/connections/rescan                               look for new connection files now
 POST /v1/connections/<id>/notice  {"name", "message"}     an app telling Truly something; header X-Truly-Secret
@@ -268,6 +269,11 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
                         gov and gov.audit.append({"kind": "connection", "connection": cid, "state": c.state,
                                                   "actor": "ian", "manifest": c.hash})
                         return self._json({"ok": True, "state": c.state})
+                    if path == "/v1/connections/notices":
+                        c = connections.set_notices(cid, bool(body.get("on")))
+                        gov and gov.audit.append({"kind": "connection", "connection": cid, "notices": c.notices_on,
+                                                  "actor": "ian"})
+                        return self._json({"ok": True, "notices_on": c.notices_on})
                     if path == "/v1/connections/rule":
                         action, rule = str(body.get("action", "")), str(body.get("rule", ""))
                         connections.set_rule(cid, action, rule)

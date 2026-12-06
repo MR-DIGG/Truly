@@ -57,7 +57,7 @@ def act_schema(tools: list[str]) -> dict:
     return {"type": "object", "properties": {
         "thought": {"type": "string"}, "tool": {"type": "string", "enum": tools + ["done"]},
         "args": {"type": "object"}, "notes": {"type": "string"}}, "required": ["thought", "tool", "args", "notes"]}
-MAX_TOOLS_PER_STEP = 6
+MAX_TOOLS_PER_STEP = 10
 RESULT_CHARS = 6000        # one tool result as the model sees it
 OLD_RESULT_CHARS = 600     # earlier results are shortened so the context stays small
 
@@ -630,8 +630,11 @@ class Brain:
                 "step_id": s["id"], "outcome": "tool" if used else "content", "duration_ms": ms,
                 "summary": (note.splitlines()[0] if note else "(no notes)")[:140]})
 
-        # DRAFT
+        # DRAFT (the record of what the tools really did goes first; it's the only thing she may claim)
         self._check(t0)
+        if st.get("ledger"):
+            notes.insert(0, "WHAT ACTUALLY HAPPENED (from the tools; the only actions you may say you did):\n"
+                         + record_lines(st["ledger"]))
         draft, revise_note = self._draft(p, ctx, notes, "", rid, thread, root, st, step_id="draft")
         # CRITIQUE ↺
         loop = 0
@@ -663,6 +666,16 @@ class Brain:
             loop += 1
             draft, _ = self._draft(p, ctx, notes, notes_txt or failed_names,
                                    rid, thread, root, st, step_id=f"revise-{loop}", previous=draft)
+
+        # HONESTY: never send a reply that claims something her tools didn't do (Ian, 2026-12-06).
+        facts_failed = verdict != "accept" and any(ch.get("name") == "facts_supported" for ch in failed)
+        ledger = st.get("ledger", [])
+        if unbacked_claims(draft, ledger, known=p.text) or (facts_failed and ledger):
+            draft = what_happened(ledger)
+            st["flags"].append("grounded_fallback")
+            self._pub(rid, thread, ulid(), root, "brain.draft.created", {
+                "draft_hash": "sha256:" + hashlib.sha256(draft.encode()).hexdigest(), "length_chars": len(draft),
+                "model": "-", "prompt_version": "what-happened@1"}, artifacts=[self.art.put(draft, "draft")])
 
         # EXPRESS (deliberate answers are complete before delivery; sentences still go out one by one)
         espan = ulid()
@@ -729,6 +742,10 @@ class Brain:
             r = self.actions.invoke(tool, args, goal=s["goal"], request_id=rid, thread_id=thread, step_id=s["id"],
                                     step_span=span, cancel=self.cancel)
             used += 1
+            cap = self.actions.registry().get(tool)
+            st.setdefault("ledger", []).append({
+                "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": r.ok, "denied": r.denied,
+                "summary": r.summary, "error": r.error, "output": r.output[:4000]})
             log.append(f"{tool}({json.dumps(args, ensure_ascii=False)[:160]}) -> "
                        f"{'ok: ' + r.summary if r.ok else ('DENIED: ' if r.denied else 'FAILED: ') + r.error[:200]}")
             if not r.ok and not r.denied:
@@ -769,3 +786,110 @@ class Brain:
             "draft_hash": "sha256:" + hashlib.sha256(text.encode()).hexdigest(), "length_chars": len(text),
             "model": res.model, "prompt_version": version}, artifacts=[self.art.put(text, "draft")])
         return text, revise
+
+
+# ---------------------------------------------------------------- honesty (Ian, 2026-12-06)
+# She may only say she did what her tools report. These turn the tool record into plain words and catch a
+# draft that claims an action the record doesn't show.
+CHANGE_EFFECTS = ("make", "change", "remove")
+# claim kind -> (strong words: a claim wherever they appear, weak words: a claim only after "I"/"has been"/start)
+_CLAIMS = {
+    "remove": (("deleted", "removed", "binned", "recycled", "trashed", "got rid of"), ()),
+    "change": (("moved", "renamed", "copied", "created", "added", "updated", "edited"),
+               ("made", "wrote", "saved", "set up", "changed", "fixed", "tidied")),
+    "put": ((), ("put",)),
+    "open": ((), ("opened", "launched", "started")),
+    "remind": (("set a reminder", "set the reminder", "reminder is set", "reminder set"), ()),
+}
+_NEG = re.compile(r"\b(not|never|nothing|no|unable|failed|couldn't|can't|didn't|wasn't|weren't|haven't|hasn't"
+                  r"|won't|isn't|aren't|tried)\b|n't\b", re.I)
+_FIRST = re.compile(r"(^\W*|\b(i|i've|i have|i just|i also|i've now|i now)\s+|\b(has|have|was|were|is|are|got)"
+                    r"\s+(now\s+|just\s+|also\s+)?(been\s+)?)$", re.I)
+_YOU = re.compile(r"\b(you|you've|you just|you have)\s+(just\s+)?$", re.I)
+
+
+def _backed(kind: str, done: list[dict]) -> bool:
+    app = [e for e in done if not e["tool"].startswith(("fs.", "pc.", "clock.")) and e.get("effect") != "look"]
+    if kind == "remove":
+        return any(e.get("effect") == "remove" for e in done) or bool(app)
+    if kind == "change":
+        return any(e.get("effect") in ("make", "change") for e in done) or bool(app)
+    if kind == "put":
+        return any(e.get("effect") in CHANGE_EFFECTS for e in done) or bool(app)
+    if kind == "open":
+        return any(e["tool"] == "pc.open" for e in done) or bool(app)
+    return any(e["tool"] == "clock.set_reminder" for e in done)
+
+
+_FILE = re.compile(r"\b[\w\-]+\.(?:[a-z][a-z0-9]{1,4})\b", re.I)
+
+
+def unbacked_claims(text: str, ledger: list[dict], known: str = "") -> list[str]:
+    """Sentences in a reply that say she did something with no successful tool call behind it, or that name a
+    file nothing she saw mentions (known = Ian's message and anything else she was shown)."""
+    done = [e for e in ledger if e.get("ok")]
+    seen = (known + "\n" + "\n".join(f"{e.get('summary', '')}\n{e.get('error', '')}\n{e.get('output', '')}"
+                                       for e in ledger)).lower()
+    out = []
+    for sent in split_sentences(text or ""):
+        low = sent.lower()
+        if ledger and any(f.lower() not in seen for f in _FILE.findall(sent)):
+            out.append(sent)
+            continue
+        if _NEG.search(low):
+            continue
+        for kind, (strong, weak) in _CLAIMS.items():
+            claimed = False
+            for w, need_first in [(w, False) for w in strong] + [(w, True) for w in weak]:
+                for m in re.finditer(r"\b" + re.escape(w) + r"\b", low):
+                    before = low[max(0, m.start() - 30):m.start()]
+                    if _YOU.search(before):
+                        continue  # "the files you added": Ian's doing, not hers
+                    if not need_first or _FIRST.search(before):
+                        claimed = True
+                        break
+                if claimed:
+                    break
+            if claimed and not _backed(kind, done):
+                out.append(sent)
+                break
+    return out
+
+
+def record_lines(ledger: list[dict]) -> str:
+    rows = []
+    for e in ledger:
+        if e.get("ok"):
+            rows.append(f"- DONE ({e['tool']}): {e.get('summary') or 'ok'}")
+        elif e.get("denied"):
+            rows.append(f"- NOT DONE, not allowed ({e['tool']}): {e.get('error', '')[:200]}")
+        else:
+            rows.append(f"- NOT DONE, failed ({e['tool']}): {e.get('error', '')[:200]}")
+    return "\n".join(rows) or "- nothing: no tool did anything"
+
+
+def what_happened(ledger: list[dict]) -> str:
+    """The plain, true reply used when her own draft claimed something the tools didn't do."""
+    def name(e):
+        app, _, act = e["tool"].partition(".")
+        return act.replace("_", " ") + f" in {app.replace('_', ' ').title()}" if not e["tool"].startswith(
+            ("fs.", "pc.", "clock.")) else e["tool"]
+    changed = [e for e in ledger if e.get("ok") and e.get("effect") != "look"]
+    looked = [e for e in ledger if e.get("ok") and e.get("effect") == "look"]
+    failed = [e for e in ledger if not e.get("ok")]
+    parts = ["I didn't manage everything, so here's exactly what happened."]
+    if changed:
+        parts.append("Done: " + "; ".join((e.get("summary") or name(e)).rstrip(".") for e in changed) + ".")
+    else:
+        parts.append("I didn't change anything.")
+    if looked:
+        parts.append("What I checked: " + "; ".join((e.get("summary") or name(e)).rstrip(".") for e in looked[-3:]) + ".")
+    if failed:
+        why = []
+        for e in failed[:3]:
+            err = (e.get("error") or "it failed").strip().rstrip(".")
+            why.append(f"{name(e)} didn't work ({'not allowed: ' if e.get('denied') else ''}{err[:160]})")
+        line = "; ".join(why)
+        parts.append(line[:1].upper() + line[1:] + ".")
+    parts.append("Tell me what to try next.")
+    return " ".join(parts)
