@@ -3,6 +3,7 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-06
+- **No action claims without tools; find files by name (ADR-0026).** After 1.0.30 said "Project renamed to Raw Audio" from the fast path and then tried to create a folder it should have found. "Do something to it" requests route to tools; fast-path sentences that claim an action hand off to the tool path; app file/folder args are found by name in Ian's places; act v4 sees the last hour's tool results.
 - **No workspace; budgets per kind of work; she waits for Ian (ADR-0025).** Ian: "Fuck the workspace entirely… separate them by task… not just give up when she asks permission."
   - Her own folder is fully look-only; undo sets things aside in `data/undone/`. Base prompt v10.
   - Per job: 60 looks/searches, 40 file changes, 25 removals, 40 app actions, 15 other, 150 in all (`[budgets]`, policy v4). Per-step cap is only a backstop.

@@ -29,7 +29,7 @@ from jason.l5_expression.markup import strip_markup
 from jason.l5_expression.shaper import StreamShaper, shape, split_sentences
 from jason.l7_governance import Governance
 
-from .router import Route, route
+from .router import FILE_VERBS, Route, route
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 
@@ -195,6 +195,7 @@ class Brain:
         self.queue: queue.Queue = queue.Queue()
         self.cancel = threading.Event()
         self.busy = False
+        self._recent_results: list[tuple[float, str]] = []  # what tools found in earlier requests (2026-12-06)
         self.actions.asker = self._ask_ian
         self._worker = threading.Thread(target=self._loop, name="Brain", daemon=True)
         self._worker.start()
@@ -394,6 +395,7 @@ class Brain:
             "request_class": r.request_class, "path": r.path, "confidence": round(r.confidence, 2), "reason": r.reason,
             "duration_ms": round((time.perf_counter() - rt0) * 1000, 1), "source": r.source})
         note = self.memory.apply_instruction(p.text, request_id=rid, thread_id=thread, root=root)  # ADR-0022 §4
+        st["memory_note"] = bool(note)
         ctx = self.memory.recall(p.text, request_id=rid, thread_id=thread, root=root, deliberate=r.path == "deliberate",
                                  note=note)
         self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "route", "path": r.path})
@@ -487,7 +489,23 @@ class Brain:
         tags = TagFilter(on_capture=lambda kind, opener, body: self._voice_tag(kind, opener, body, rid, thread,
                                                                                root, span))
         espan = ulid()
-        head = {"buf": "", "decided": False, "escalate": None}
+        head = {"buf": "", "decided": False, "escalate": None, "started": False}
+        # only when Ian asked her to do something, and not for things she does without tools (remembering)
+        guard = bool(FILE_VERBS.search(p.text)) and not st.get("memory_note")
+
+        def send(sent: str) -> None:
+            # The fast path has no tools, so it may never say it did something (2026-12-06: "Project renamed to
+            # Raw Audio" with no tool call). A claim before anything is said hands the job to the tool path; a claim
+            # later on is dropped and the job still goes to the tool path.
+            if head["escalate"] is not None:
+                return
+            if guard and unbacked_claims(sent, []):
+                head["escalate"] = "needs tools: the reply claimed an action"
+                return
+            if not head["started"]:
+                head["started"] = True
+                self._deliver_start(rid, thread, root, r.request_class, espan)
+            self._send_sentence(sent, rid, thread, root, espan, t0, st)
 
         def on_piece(piece: str) -> None:
             if not head["decided"]:
@@ -504,12 +522,11 @@ class Brain:
                         head["decided"] = True
                     return
                 head["decided"] = True
-                self._deliver_start(rid, thread, root, r.request_class, espan)
                 piece = head["buf"]
             if head["escalate"] is not None:
                 return
             for s in shaper.feed(tags.feed(piece)):
-                self._send_sentence(s, rid, thread, root, espan, t0, st)
+                send(s)
 
         res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1", messages=msgs,
                          version=version, max_tokens=500 if r.request_class != "chit_chat" else 160, temperature=0.6,
@@ -519,6 +536,9 @@ class Brain:
             self._pub(rid, thread, span, root, "brain.step.completed", {
                 "step_id": "s1", "outcome": "escalate", "duration_ms": res.duration_ms,
                 "summary": f"Escalated: {head['escalate']}"[:140]})
+            if head["started"]:  # some true sentences already went out: close that reply before the real work
+                self._finish_delivery(shaper.plain, shaper.rules, shaper.trimmed, rid, thread, root, espan,
+                                      r.request_class)
             return "", head["escalate"]
         if not head["decided"] and head["buf"].lstrip().lower().startswith("<escalate"):
             m = ESCALATE.match(head["buf"])
@@ -528,11 +548,21 @@ class Brain:
             return "", reason
         if not head["decided"]:  # very short reply that never left the head buffer
             head["decided"] = True
-            self._deliver_start(rid, thread, root, r.request_class, espan)
             for s in shaper.feed(tags.feed(head["buf"])):
-                self._send_sentence(s, rid, thread, root, espan, t0, st)
+                send(s)
         for s in shaper.feed(tags.finish()) + shaper.finish():
-            self._send_sentence(s, rid, thread, root, espan, t0, st)
+            send(s)
+        if head["escalate"] is not None:
+            self._pub(rid, thread, span, root, "brain.step.completed", {
+                "step_id": "s1", "outcome": "escalate", "duration_ms": res.duration_ms,
+                "summary": f"Escalated: {head['escalate']}"[:140]})
+            if head["started"]:
+                self._finish_delivery(shaper.plain, shaper.rules, shaper.trimmed, rid, thread, root, espan,
+                                      r.request_class)
+            return "", head["escalate"]
+        if not head["started"]:
+            head["started"] = True
+            self._deliver_start(rid, thread, root, r.request_class, espan)
         final = shaper.plain
         if not final:  # never leave Ian with nothing (e.g. the model wrote only a <persona_edit> tag)
             retry = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1",
@@ -708,7 +738,7 @@ class Brain:
 
     def _act_step(self, p, ctx, s, plan_txt, notes, rid, thread, root, span, t0, st) -> tuple[str, float, int]:
         """One plan step as a tool loop (ADR-0011 §1). Returns (notes for the draft, model ms, tools used)."""
-        system, version = self.system("act", plan=plan_txt, notes="\n".join(notes) or "(none yet)", step_id=s["id"],
+        system, version = self.system("act", recent=self._recent_text(), plan=plan_txt, notes="\n".join(notes) or "(none yet)", step_id=s["id"],
                                       goal=s["goal"], done_when=s["done_when"], tools=self.actions.catalog_for_prompt(),
                                       places=self._places())
         schema = act_schema(self.actions.tool_names())
@@ -750,6 +780,9 @@ class Brain:
             st.setdefault("ledger", []).append({
                 "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": r.ok, "denied": r.denied,
                 "summary": r.summary, "error": r.error, "output": r.output[:4000]})
+            if r.ok:
+                self._recent_results.append((time.time(), f"{tool}: {r.summary}\n{r.output[:500]}"))
+                self._recent_results = self._recent_results[-12:]
             log.append(f"{tool}({json.dumps(args, ensure_ascii=False)[:160]}) -> "
                        f"{'ok: ' + r.summary if r.ok else ('DENIED: ' if r.denied else 'FAILED: ') + r.error[:200]}")
             if not r.ok and not r.denied:
@@ -760,6 +793,12 @@ class Brain:
             if failures >= 5:
                 return "\n".join(log + ["(stopped: tools kept failing)"]), total_ms, used
         return "\n".join(log), total_ms, used
+
+    def _recent_text(self) -> str:
+        """Tool results from earlier requests in the last hour, so a path she found isn't guessed again."""
+        cut = time.time() - 3600
+        rows = [t for at, t in self._recent_results if at >= cut]
+        return "\n".join(rows[-8:]) or "(none)"
 
     def _ask_ian(self, tid: str, info: dict) -> None:
         """L4 needs a yes/no: show it in the chat and on the dashboard (permissions-model.md §4)."""

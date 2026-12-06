@@ -196,6 +196,26 @@ class TestDeliberateAndEscalation(unittest.TestCase):
         finally:
             rig.close()
 
+    def test_fast_path_never_claims_an_action(self):
+        # 2026-12-06: "Project renamed to Raw Audio." with no tool call. The claim never reaches Ian; the job goes
+        # to the tool path. (Routed fast on purpose here: the message has no action words.)
+        def script(body):
+            sys_text = body["messages"][0]["content"]
+            if "STAGE: REASON (fast)" in sys_text:
+                return "Project renamed to Raw Audio. Anything else?"
+            return default_script(body)
+
+        rig = Rig(script, chunk_delay_s=0.002)
+        try:
+            rid, out = rig.say("can you sort out the name thing")
+            said = " ".join(m.get("text", "") for m in out if m["type"] == "delta")
+            self.assertNotIn("renamed", said)
+            self.assertEqual(out[-1]["path"], "deliberate")
+            esc = [e["payload"] for e in rig.events if e["type"] == "brain.route.escalated" and e.get("request_id") == rid]
+            self.assertIn("claimed an action", esc[0]["reason"])
+        finally:
+            rig.close()
+
     def test_fast_path_escalates(self):
         def script(body):
             sys_text = body["messages"][0]["content"]

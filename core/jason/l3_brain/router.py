@@ -29,6 +29,13 @@ FILE_VERBS = re.compile(r"\b(update|edit|change|summari[sz]e|fix|rewrite|clean u
                         r"read|open|list|find|look|check|count|sort|organi[sz]e|move|delete|copy|save|put)\b", re.I)
 
 
+# "rename it to Raw Audio", "add that folder to the project": asking her to do something to a thing (2026-12-06)
+DO_IT = re.compile(r"\b(rename|move|delete|remove|add|copy|create|make|put|open|start|close|bin|trash|export|import|"
+                   r"render|send|upload|tag|sort|organi[sz]e)\b.{0,60}\b(it|that|this|them|those|these|project|projects|"
+                   r"folder|file|files|track|clip|song|video|photo|image|note|notes|idea|ideas|list|playlist|album)\b",
+                   re.I)
+
+
 @dataclass
 class Route:
     request_class: str
@@ -45,7 +52,7 @@ def heuristic(p: Percept) -> Route:
         return Route("chit_chat", "fast", 0.9, "feedback about how I talk", persona_feedback=True)
     if p.hint("greeting") or p.hint("thanks"):
         return Route("chit_chat", "fast", 0.97, "greeting or thanks")
-    if TOOLISH.search(p.text) or (p.hint("mentions_path") and FILE_VERBS.search(p.text)):
+    if TOOLISH.search(p.text) or (p.hint("mentions_path") and FILE_VERBS.search(p.text)) or DO_IT.search(p.text):
         return Route("task_tool", "deliberate", 0.85, "needs a tool (files, apps, reminders, scripts)")
     if DELIBERATE_WORDS.search(p.text) or p.hint("multi_step"):
         return Route("task_multi" if p.hint("multi_step") else "factual_q", "deliberate", 0.8, "asks for careful reasoning")

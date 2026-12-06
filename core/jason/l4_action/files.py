@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from jason.l7_governance import canon
+from jason.l7_governance import canon, covers
 
 from .base import Capability, ToolCtx, ToolError, human_size, plural
 
@@ -188,6 +188,36 @@ def read(args, ctx):
 
 def _squash(name: str) -> str:
     return re.sub(r"[\s_\-]+", "", name)
+
+
+def find_by_name(name: str, gov, *, want_dir: bool | None = None, limit: int = 6) -> list[str]:
+    """Look for a file or folder by name (capitals, spaces, dashes and underscores don't matter) in every place
+    she may look, without asking. Exact-name matches first. Used to turn "recording data" into a real path
+    (2026-12-06)."""
+    target = _squash(Path(name.replace("\\", "/")).name.lower())
+    if not target:
+        return []
+    roots = []
+    for pl in gov.places.listing():
+        if pl.get("level") in ("look", "change") and not any(covers(r, pl["path"]) for r in roots):
+            roots.append(pl["path"])
+    found, scanned, t0 = [], 0, time.monotonic()
+    for root in roots:
+        if not os.path.isdir(root) or gov.own_folder_locked(canon(root)):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
+                           and not gov.off_limits(canon(os.path.join(dirpath, d)))]
+            names = ([] if want_dir is True else filenames) + ([] if want_dir is False else dirnames)
+            for fn in names:
+                scanned += 1
+                if _squash(fn.lower()) == target:
+                    full = canon(os.path.join(dirpath, fn))
+                    if gov.readable(full) and full not in found:
+                        found.append(full)
+            if len(found) >= limit or scanned > SEARCH_MAX_FILES * 5 or time.monotonic() - t0 > SEARCH_BUDGET_S * 2:
+                return found
+    return found
 
 
 def search(args, ctx):
