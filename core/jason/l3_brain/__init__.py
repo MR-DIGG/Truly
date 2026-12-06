@@ -30,6 +30,7 @@ from jason.l5_expression.shaper import shape, split_sentences
 from jason.l7_governance import Governance
 
 from .router import Route, route
+from jason.l4_action import findwords as fw
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 
@@ -523,6 +524,15 @@ class Brain:
                                "giving up, look for it by name with fs.find (it searches all of Home, ignores "
                                "capitals, spaces, dashes and underscores, and finds close matches), then carry on."}]
                     continue
+                goal = self._goal_check(p.text, visible, led, rid, thread, span) \
+                    if "goal_nudged" not in st["flags"] and i < MAX_TOOLS_PER_STEP else None
+                if goal:
+                    # she must not stop one step short or ask Ian to pick when his words point at one thing
+                    # (ADR-0030 §6: the goal check, in code)
+                    st["flags"].append("goal_nudged")
+                    turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                              {"role": "user", "content": goal}]
+                    continue
                 if i == MAX_TOOLS_PER_STEP and tool != "done":
                     st["flags"].append("tool_limit")
                 break
@@ -602,6 +612,35 @@ class Brain:
         for line in [e.strip() for e in tags.captured if e.strip()][:1]:
             self._persona_edit(line, rid, thread, root, span)
         return plain
+
+    def _goal_check(self, said_by_ian: str, reply: str, ledger: list, rid, thread, span) -> str | None:
+        """Before she stops: if Ian asked about a file or folder and his own words clearly fit one real thing she
+        hasn't reached (not in her reply, not in any result), send her on to it. Only for file/folder asks."""
+        words = fw.words_of(said_by_ian)
+        asks_for_thing = any(w in fw.WANT_DIR | fw.WANT_FILE or w in fw.TYPE_EXTS for w in words) or \
+            any(e["tool"].startswith("fs.") for e in ledger)
+        if not asks_for_thing or not fw.parse(said_by_ian).tokens:
+            return None
+        home = self.actions.services.get("home")
+        nm = self.actions.services.get("namemap")
+        if home is None or not self.gov.readable(str(home)) or nm is None or not nm.covered(str(home)):
+            return None                                  # never ask Ian, or walk the whole drive, just to double-check
+        rr = self.actions.invoke("fs.find", {"name": said_by_ian, "folder": str(home)}, goal="check the goal",
+                                 request_id=rid, thread_id=thread, step_id="goal", step_span=span, cancel=self.cancel)
+        data = rr.data if rr.ok and isinstance(rr.data, dict) else None
+        if not data or data.get("kind") != "one" or not data.get("ranked"):
+            return None
+        best = data["best"][0]
+        score = next((sc for sc, pth in data["ranked"] if pth == best), 0)
+        if score < fw.CLEAR:
+            return None
+        seen = reply + "\n" + "\n".join(e.get("output", "") for e in ledger if e.get("ok"))
+        name = best.rstrip("/").rsplit("/", 1)[-1]
+        if best in seen.replace("\\", "/") or (name in reply and best in seen.replace("\\", "/")):
+            return None
+        return (f"CHECK: Ian's own words fit {best} best (fit {round(score * 100)}%), and you haven't reached it. "
+                "If that's what he means, go on to it and finish the job with it. If it isn't, say in your reply "
+                "why not.")
 
     # ---------------------------------------------------------------- ACT (tools)
     def _places(self) -> str:

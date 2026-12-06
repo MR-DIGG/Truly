@@ -6,7 +6,6 @@ model reads. Every change goes in the journal with a way to undo it; nothing her
 """
 from __future__ import annotations
 
-import difflib
 import fnmatch
 import hashlib
 import os
@@ -194,110 +193,46 @@ def _squash(name: str) -> str:
     return re.sub(r"[\s_\-]+", "", name)
 
 
-# ------------------------------------------------------------------ finding things by name (ADR-0028)
-FIND_MAX_RESULTS = 12
-FIND_MAX_ITEMS = 400_000
-FIND_BUDGET_S = 25.0
-TIER_WORDS = {4: "same name", 3: "same name, other extension", 2: "name contains it", 1: "close match"}
-
-
-def _words(name: str) -> list[str]:
-    return [w for w in re.split(r"[\s_\-.]+", name.lower()) if w]
-
-
-def name_tier(want: str, have: str) -> int:
-    """How well a real file or folder name matches what Ian or Truly called it. Capitals, spaces, dashes and
-    underscores never matter ("recording_data" is "Recording Data"). 4 same name, 3 same name but another
-    extension, 2 one contains the other, 1 close (all the words, or a small typo), 0 no."""
-    w, h = _squash(want.lower()), _squash(have.lower())
-    if not w or not h:
-        return 0
-    if w == h:
-        return 4
-    ws, hs = _squash(Path(want.lower()).stem), _squash(Path(have.lower()).stem)
-    if ws and ws == hs:
-        return 3
-    if len(w) >= 4 and w in h:
-        return 2        # (a shorter name inside what she asked for never counts: that's how parents matched)
-    words = _words(Path(want).stem) or _words(want)
-    if len(words) > 1 and all(x in h for x in words):
-        return 1
-    if len(w) >= 5 and difflib.SequenceMatcher(None, w, h).ratio() >= 0.85:
-        return 1
-    return 0
-
-
-def find_named(name: str, roots: list[str], gov, *, want_dir: bool | None = None,
-               min_tier: int = 1) -> tuple[list[tuple[int, str]], int, bool]:
-    """Every file/folder under `roots` whose name matches `name` (name_tier >= min_tier), best first, then
-    shallowest. Returns (matches, items checked, stopped early). Off-limits and hidden folders are skipped."""
-    target = Path(name.replace("\\", "/").rstrip("/")).name
-    if not _squash(target):
-        return [], 0, False
-    # "manifest studio backups" may be a path said as one name: Manifest Studio/Backups. So a candidate is also
-    # judged by its name joined with its parent's and grandparent's names (2026-12-06, Ian's log).
-    many_words = len(_words(target)) > 1
-    hits: dict[str, int] = {}
-    scanned, t0, stopped = 0, time.monotonic(), False
-    for root in roots:
-        if not os.path.isdir(root):
-            continue
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
-                           and not gov.off_limits(canon(os.path.join(dirpath, d)))]
-            names = ([] if want_dir is True else filenames) + ([] if want_dir is False else dirnames)
-            above = Path(dirpath).parts[-2:] if many_words else ()
-            for fn in names:
-                scanned += 1
-                t = name_tier(target, fn)
-                if many_words and t < 4:
-                    for k in (1, 2):
-                        if len(above) >= k:
-                            joined = "".join(above[-k:]) + fn
-                            if _squash(joined.lower()) == _squash(target.lower()):
-                                t = 4
-                                break
-                if t >= min_tier:
-                    full = canon(os.path.join(dirpath, fn))
-                    if not gov.off_limits(full) and t > hits.get(full, 0):
-                        hits[full] = t
-            if scanned > FIND_MAX_ITEMS or time.monotonic() - t0 > FIND_BUDGET_S:
-                stopped = True
-                break
-        if stopped:
-            break
-    ranked = sorted(hits.items(), key=lambda kv: (-kv[1], kv[0].count("/"), kv[0].lower()))
-    return [(t, p) for p, t in ranked], scanned, stopped
-
-
+# ------------------------------------------------------------------ finding things from Ian's words (ADR-0030)
 def _resolve_find(args, root, services=None):
     folder = args.get("folder") or str((services or {}).get("home") or Path.home())
     return [("path", canon(folder, root), "look", "folder")]
 
 
+def _namemap(ctx):
+    nm = ctx.services.get("namemap")
+    if nm is None:
+        raise ToolError("the name search isn't available")
+    return nm
+
+
 def find(args, ctx):
-    """fs.find: look for something by name under a folder (Home if none given), close matches included."""
+    """fs.find: everything under a folder (Home if none given) scored against Ian's words — any order, typos,
+    joined or split words, words spread over the folders above it. Applies the clear-winner rule."""
     root = _p(ctx, "folder")
     if not root.is_dir():
         raise ToolError(f"{root} isn't a folder")
-    kind = str(args.get("kind") or "").lower()
-    want_dir = True if kind.startswith("folder") else False if kind.startswith("file") else None
-    matches, scanned, stopped = find_named(args["name"], [str(root)], ctx.gov, want_dir=want_dir)
-    best = matches[0][0] if matches else 0
-    top = [(t, p) for t, p in matches if t == best]
-    rows = [f"{p}{'/' if os.path.isdir(p) else ''}  ({TIER_WORDS[t]})" for t, p in matches[:FIND_MAX_RESULTS]]
-    note = "\n(stopped early: very many files; a smaller folder may find more)" if stopped else ""
-    if not matches:
-        summary = f"Looked for '{args['name']}' in {root.name or root}: nothing found"
-    elif len(top) == 1:
-        summary = f"Found '{args['name']}': {top[0][1]}"
+    res = _namemap(ctx).search(args["name"], [str(root)])
+    v, ranked = res["verdict"], res["ranked"]
+    words = " ".join(res["query"].tokens) or args["name"]
+    rows = [f"{p}{'/' if os.path.isdir(p) else ''}  (fit {round(s * 100)}%)" for s, p in ranked[:12]]
+    head = f"Looked under {root} for '{words}' ({plural(res['checked'], 'item')} checked)"
+    if v.kind == "one":
+        best = v.best[0][1]
+        summary = f"Found '{words}': {best}"
+        out = f"{head}.\nBEST MATCH: {best}" + (f"  ({v.note})" if v.note else "") + "\nOthers:\n" + \
+            ("\n".join(r for r in rows if not r.startswith(best + "/  ") and not r.startswith(best + "  ")) or "(none)")
+    elif v.kind == "choose":
+        summary = f"Found {len(v.best)} equally good matches for '{words}'"
+        out = (f"{head}. These fit about equally:\n" + "\n".join(rows[:len(v.best)])
+               + "\nLook inside them (fs.list) if that settles which one Ian means; otherwise ask him, naming them.")
     else:
-        summary = f"Found {len(top)} things called '{args['name']}' in {root.name or root}"
-        note += ("\n(Several fit equally. Look inside each one yourself (fs.list) to see which is the one Ian means, "
-                 "then carry on. Only ask Ian if you still can't tell.)")
-    out = (f"Looked under {root} for anything named like '{args['name']}' ({plural(scanned, 'item')} checked):\n"
-           + ("\n".join(rows) or "nothing found") + note)
-    return summary, out, {"matches": matches, "scanned": scanned, "stopped": stopped, "root": str(root)}
+        summary = f"Looked for '{words}' in {root.name or root}: nothing fits"
+        out = f"{head}: nothing fits." + (f" Closest:\n" + "\n".join(rows[:3]) if rows else "")
+    if res["stopped"]:
+        out += "\n(stopped early: very many files)"
+    return summary, out, {"kind": v.kind, "best": [p for _s, p in v.best], "ranked": ranked,
+                          "scanned": res["checked"], "root": str(root)}
 
 
 def search(args, ctx):
@@ -637,10 +572,11 @@ def capabilities() -> list[Capability]:
           {"folder": ("str", True, "where to look"), "name": ("str", False, "part of the name, or a pattern like *.pdf"),
            "text": ("str", False, "text a file must contain")}, [("path", "folder", "look")], search,
           ask_words="search {folder}"),
-        C("fs.find", "look", 60000, "Find a file or folder by name anywhere under a folder (Home if you leave folder "
-          "out). Capitals, spaces, dashes and underscores don't matter, and close matches count. Best matches first.",
-          {"name": ("str", True, "what it's called, as Ian said it"), "folder": ("str", False, "where to start; "
-           "default Home"), "kind": ("str", False, "file or folder, if you know")}, [], find, _resolve_find,
+        C("fs.find", "look", 60000, "Find a file or folder from Ian's own words, anywhere under a folder (Home if you "
+          "leave folder out). Give his words as he said them (\"the manifest studio backups folder\"): order, typos, "
+          "spaces and which words are a folder above it don't matter. Says the best match, or which ones tie.",
+          {"name": ("str", True, "Ian's words for it, as he said them"), "folder": ("str", False, "where to start; "
+           "default Home")}, [], find, _resolve_find,
           ask_words="look through {folder} to find something"),
         C("fs.create_file", "make", 5000, "Make a NEW text file. Refuses if it already exists.",
           {"path": ("str", True, "new file path"), "content": ("str", True, "the full text")},
