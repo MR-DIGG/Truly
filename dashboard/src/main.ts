@@ -275,6 +275,7 @@ function renderHeader(): void {
   fake.textContent = "No model is installed yet, so a stand-in brain is playing pretend requests to show how the dashboard works. Run install-jason.cmd to install Truly's brain.";
   const stop = $("#stop") as HTMLButtonElement;
   stop.hidden = !status || status.core_down;
+  ($("#quit") as HTMLButtonElement).hidden = !status || status.core_down;
 }
 
 // ------------------------------------------------------------------ Now / trace hero
@@ -1163,7 +1164,7 @@ function renderLive(): void {
       h("label", {}, h("input", { type: "checkbox", checked: L.start_in === "tray",
         onchange: (e: Event) => postLive("/v1/live", { start_in: (e.target as HTMLInputElement).checked ? "tray" : "window" }) }),
         " Start Truly in the tray (no window until you click her icon)"),
-      h("p", { class: "live-hint" }, "Closing this window keeps Truly running in the tray. Right-click her icon to exit.")),
+      h("p", { class: "live-hint" }, "Closing this window keeps Truly running in the tray (look under the ^ by the clock). To close her completely, use Quit Truly below, or right-click her tray icon.")),
   ];
   box.replaceChildren(...parts.filter((n): n is Node => n !== null));
 }
@@ -1185,8 +1186,27 @@ function wireStop(): void {
   });
 }
 
+let quitArmed = 0;
+function wireQuit(): void {
+  // ADR-0023: a normal, clean quit from inside the window (the same as "Exit Truly" in the tray)
+  const btn = $("#quit") as HTMLButtonElement;
+  btn.addEventListener("click", async () => {
+    if (!quitArmed) {
+      btn.textContent = "Click again to quit";
+      btn.classList.add("armed");
+      quitArmed = window.setTimeout(() => { quitArmed = 0; btn.textContent = "Quit Truly"; btn.classList.remove("armed"); }, 3000);
+      return;
+    }
+    clearTimeout(quitArmed);
+    quitArmed = 0;
+    btn.textContent = "Quitting…";
+    await fetch("/api/control/quit", { method: "POST" }).catch(() => undefined);
+  });
+}
+
 async function boot(): Promise<void> {
   wireStop();
+  wireQuit();
   connectChannel();
   try {
     const rows = await api.traces("", 8);

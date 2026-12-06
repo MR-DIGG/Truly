@@ -8,6 +8,7 @@ GET  /api/artifacts/{hash}       artifact body
 GET  /api/metrics                rolling p50/p95 of TTFP/TTFT/TTC per path
 GET  /api/events/stream          SSE firehose (?request_id= to filter)
 POST /api/control/kill           the kill switch (other controls: 501)
+POST /api/control/quit           a normal, clean stop: the window's Quit button (ADR-0023)
 
 Every request passes the local guard (ADR-0013 §1): Host must be this PC (no DNS rebinding), and a POST must come
 from the dashboard's own page, so another website can't read traces or press the kill switch.
@@ -139,6 +140,10 @@ def make_handler(app: App):
                     # L7 kill switch, dashboard trigger: same sentinel the core watches (works even if the core is wedged)
                     (app.ingest.log_dir.parent / "KILL").write_text("dashboard", encoding="utf-8")
                     return self._json({"ok": True, "message": "Kill switch triggered."})
+                if action == "quit":
+                    # The same clean stop as "Exit Truly" in the tray: the core shuts down, the window goes with it
+                    (app.ingest.log_dir.parent / "STOP").write_text("quit from the window", encoding="utf-8")
+                    return self._json({"ok": True, "message": "Truly is quitting."})
                 return self._json({"error": f"'{action}' isn't available yet"}, 501)
             return self._json({"error": "unknown endpoint"}, 404)
 

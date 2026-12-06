@@ -167,13 +167,20 @@ class Controls:
 
     def on_closing(self) -> bool:
         """Closing the window hides it; Truly keeps running in the tray. False = don't close."""
-        if self.exiting or self.tray is None:
-            return True
+        if self.exiting or self.tray is None or not self.core_up():
+            return True                    # no tray to come back to, or Truly already stopped: really close
         import threading
         threading.Thread(target=self.window.hide, daemon=True).start()
         if self.tray.told_hidden():
-            self.tray.balloon("Truly is still running", "She's here in the tray. Right-click the icon to exit.")
+            self.tray.balloon("Truly is still running", "She's in the tray (under ^ by the clock). To close her completely, use Quit Truly in her window, or right-click her icon.")
         return False
+
+    def core_up(self) -> bool:
+        try:
+            call(self.port, "/v1/live", timeout=0.8)
+            return True
+        except (OSError, ValueError):
+            return False
 
     def _refresh(self) -> None:
         if self.tray is not None:
@@ -249,7 +256,11 @@ def start_tray(controls: Controls):
                                       "toggle_start": controls.toggle_start, "exit": controls.exit,
                                       "poll": controls.poll, "tick": controls.tick})
         controls.tray = tray.start()
-        return tray if tray.ready.is_set() else None
+        if not (tray.ready.is_set() and tray.ok):
+            controls.tray = None          # no icon to exit from: closing the window quits, as before ADR-0023
+            tray.stop()
+            return None
+        return tray
     except Exception as exc:  # noqa: BLE001
         print(f"no tray icon: {exc}", file=sys.stderr)
         controls.tray = None

@@ -111,6 +111,12 @@ main { padding: 8px clamp(20px, 4vw, 56px) 64px; outline: none; max-width: 76rem
 .live-off-note { margin: 0; color: var(--fg-2); font-size: 12.5px; }
 .live-off-note:empty { display: none; }
 
+.quit {
+  align-self: stretch; font: inherit; font-size: 13px; font-weight: 600; color: var(--fg); background: transparent; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 12px; padding: 7px 12px;
+}
+.quit:hover, .quit.armed { border-color: var(--accent); color: var(--you-fg); }
+
 .stop {
   align-self: flex-start; font: inherit; font-size: 13px; font-weight: 600; color: var(--err); background: transparent; cursor: pointer;
   border: 1px solid var(--err); border-radius: 999px; padding: 4px 14px;

@@ -127,6 +127,13 @@ class TestObserveGuard(unittest.TestCase):
             st, _ = _req(port, "POST", "/api/control/kill", b"", {"Origin": f"http://127.0.0.1:{port}"})
             self.assertEqual(st, 200)
             self.assertTrue((cfg.data_dir / "KILL").exists())
+            # ADR-0023: the window's Quit button is a clean stop, and only the dashboard may press it
+            st, _ = _req(port, "POST", "/api/control/quit", b"", {"Origin": "https://evil.example"})
+            self.assertEqual(st, 403)
+            self.assertFalse((cfg.data_dir / "STOP").exists())
+            st, _ = _req(port, "POST", "/api/control/quit", b"", {"Origin": f"http://127.0.0.1:{port}"})
+            self.assertEqual(st, 200)
+            self.assertTrue((cfg.data_dir / "STOP").exists())
         finally:
             server.shutdown()
             server.server_close()

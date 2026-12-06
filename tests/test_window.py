@@ -103,6 +103,12 @@ class TrayTests(unittest.TestCase):
         self.assertEqual(len(self.tray.balloons), 1)
         self.assertFalse((self.root / "data" / "STOP").exists(), "closing doesn't stop Truly")
 
+    def test_once_truly_has_stopped_closing_closes(self):
+        def down(*a, **k):
+            raise ConnectionRefusedError()
+        with mock.patch.object(truly_window, "call", down):
+            self.assertTrue(self.c.on_closing(), "no Truly to come back to: the window really closes")
+
     def test_without_a_tray_closing_closes(self):
         self.assertTrue(truly_window.Controls(self.root, 1, window=self.win, tray=None).on_closing())
 
