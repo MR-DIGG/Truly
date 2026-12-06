@@ -249,6 +249,14 @@ class FindWordsCase(unittest.TestCase):
         self.assertEqual(fw.parse("the Manifest_Studio-backups folder").tokens, ["manifest", "studio", "backups"])
         self.assertEqual(fw.words_of("RawAudio"), ["raw", "audio"])
 
+    def test_chatty_words_are_not_name_words(self):
+        self.assertEqual(fw.parse("Hey Truly can you find my backup documents file manifest?").tokens,
+                         ["backup", "documents", "manifest"])
+
+    def test_a_date_windows_cant_show_never_breaks_a_listing(self):
+        from jason.l4_action.files import _when
+        self.assertEqual(_when(1e20), "date unknown")       # files from a TP-7 backup, 2026-12-06
+
     def test_the_map_keeps_up_with_changes(self):
         new = self.home / "Music" / "Brand New Session"
         new.mkdir()

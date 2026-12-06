@@ -30,6 +30,12 @@ FILLER = {
     "from", "on", "at", "with", "called", "named", "name", "thing", "things", "one", "ones", "up", "out",
     "go", "goto", "put", "add", "move", "copy", "rename", "use", "using", "just", "like", "kind", "sort", "about",
     "folder", "folders", "directory", "directories", "dir", "file", "files",
+    # everyday talk around the words that matter (Ian's log, 2026-12-06: "hey truly…", "whats in there")
+    "hey", "hi", "hello", "truly", "ok", "okay", "well", "so", "now", "then", "also", "too", "cause", "because",
+    "want", "wanna", "need", "needs", "like", "love", "babe", "mate", "thanks", "thank", "whats", "where's", "wheres",
+    "how", "why", "when", "who", "if", "but", "not", "no", "yes", "yeah", "every", "each", "piece", "pieces", "them",
+    "they", "him", "she", "he", "us", "am", "im", "i'm", "dont", "don't", "cant", "can't", "gets", "got", "make",
+    "made", "place", "new", "address", "path", "location", "tell", "give", "send", "let", "know", "again",
 }
 WANT_DIR = {"folder", "folders", "directory", "directories", "dir"}
 WANT_FILE = {"file", "files", "document"}
