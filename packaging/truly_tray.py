@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import threading
+import time
 from ctypes import wintypes
 
 WM_DESTROY, WM_CLOSE, WM_COMMAND, WM_TIMER, WM_NULL = 0x0002, 0x0010, 0x0111, 0x0113, 0x0000
@@ -113,12 +115,13 @@ class Tray:
         self.state = {"listening": False, "keep_audio": True, "start_in_tray": False, "available": False,
                       "keep_minutes": 10}
         self.ready = threading.Event()
+        self.ok = False                   # the icon is really in the tray
         self._told_hidden = False
         self._ticks = 0
 
     def start(self) -> "Tray":
         threading.Thread(target=self._run, name="Tray", daemon=True).start()
-        self.ready.wait(5)
+        self.ready.wait(8)
         return self
 
     # ------------------------------------------------------------ Win32
@@ -127,6 +130,7 @@ class Tray:
         self.u = u
         self.shell = ctypes.WinDLL("shell32")
         self.shell.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+        self.shell.Shell_NotifyIconW.restype = wintypes.BOOL
         k32 = ctypes.WinDLL("kernel32")
         k32.GetModuleHandleW.argtypes, k32.GetModuleHandleW.restype = [wintypes.LPCWSTR], wintypes.HMODULE
         hinst = k32.GetModuleHandleW(None)
@@ -141,7 +145,15 @@ class Tray:
         load = lambda p: u.LoadImageW(None, p, IMAGE_ICON, small, small, LR_LOADFROMFILE)  # noqa: E731
         self.hicon = load(self.icon_path)
         self.hicon_listening = load(self.icon_listening_path) or self.hicon
-        self._notify(NIM_ADD)
+        if not self.hicon:
+            print(f"tray: couldn't load the icon {self.icon_path}", file=sys.stderr, flush=True)
+        # Right after sign-in the taskbar may not be up yet: try for a while before giving up on the icon
+        for _ in range(20):
+            self.ok = bool(self._notify(NIM_ADD))
+            if self.ok:
+                break
+            time.sleep(1.0)
+        print("tray: icon shown" if self.ok else "tray: Windows refused the tray icon", file=sys.stderr, flush=True)
         u.SetTimer(self.hwnd, 1, 1000, None)
         self.ready.set()
         msg = wintypes.MSG()
@@ -158,8 +170,8 @@ class Tray:
         d.szTip = (f"{self.title} - listening (mic on)" if listening else self.title)[:127]
         return d
 
-    def _notify(self, what: int) -> None:
-        self.shell.Shell_NotifyIconW(what, ctypes.byref(self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP)))
+    def _notify(self, what: int) -> bool:
+        return bool(self.shell.Shell_NotifyIconW(what, ctypes.byref(self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP))))
 
     def balloon(self, title: str, text: str) -> None:
         if not self.hwnd:
