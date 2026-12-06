@@ -6,6 +6,7 @@ model reads. Every change goes in the journal with a way to undo it; nothing her
 """
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import hashlib
 import os
@@ -190,20 +191,50 @@ def _squash(name: str) -> str:
     return re.sub(r"[\s_\-]+", "", name)
 
 
-def find_by_name(name: str, gov, *, want_dir: bool | None = None, limit: int = 6) -> list[str]:
-    """Look for a file or folder by name (capitals, spaces, dashes and underscores don't matter) in every place
-    she may look, without asking. Exact-name matches first. Used to turn "recording data" into a real path
-    (2026-12-06)."""
-    target = _squash(Path(name.replace("\\", "/")).name.lower())
-    if not target:
-        return []
-    roots = []
-    for pl in gov.places.listing():
-        if pl.get("level") in ("look", "change") and not any(covers(r, pl["path"]) for r in roots):
-            roots.append(pl["path"])
-    found, scanned, t0 = [], 0, time.monotonic()
+# ------------------------------------------------------------------ finding things by name (ADR-0028)
+FIND_MAX_RESULTS = 12
+FIND_MAX_ITEMS = 400_000
+FIND_BUDGET_S = 25.0
+TIER_WORDS = {4: "same name", 3: "same name, other extension", 2: "name contains it", 1: "close match"}
+
+
+def _words(name: str) -> list[str]:
+    return [w for w in re.split(r"[\s_\-.]+", name.lower()) if w]
+
+
+def name_tier(want: str, have: str) -> int:
+    """How well a real file or folder name matches what Ian or Truly called it. Capitals, spaces, dashes and
+    underscores never matter ("recording_data" is "Recording Data"). 4 same name, 3 same name but another
+    extension, 2 one contains the other, 1 close (all the words, or a small typo), 0 no."""
+    w, h = _squash(want.lower()), _squash(have.lower())
+    if not w or not h:
+        return 0
+    if w == h:
+        return 4
+    ws, hs = _squash(Path(want.lower()).stem), _squash(Path(have.lower()).stem)
+    if ws and ws == hs:
+        return 3
+    if len(w) >= 4 and (w in h or (len(h) >= 4 and h in w and len(h) >= 0.6 * len(w))):
+        return 2
+    words = _words(Path(want).stem) or _words(want)
+    if len(words) > 1 and all(x in h for x in words):
+        return 1
+    if len(w) >= 5 and difflib.SequenceMatcher(None, w, h).ratio() >= 0.85:
+        return 1
+    return 0
+
+
+def find_named(name: str, roots: list[str], gov, *, want_dir: bool | None = None,
+               min_tier: int = 1) -> tuple[list[tuple[int, str]], int, bool]:
+    """Every file/folder under `roots` whose name matches `name` (name_tier >= min_tier), best first, then
+    shallowest. Returns (matches, items checked, stopped early). Off-limits and hidden folders are skipped."""
+    target = Path(name.replace("\\", "/").rstrip("/")).name
+    if not _squash(target):
+        return [], 0, False
+    hits: dict[str, int] = {}
+    scanned, t0, stopped = 0, time.monotonic(), False
     for root in roots:
-        if not os.path.isdir(root) or gov.own_folder_locked(canon(root)):
+        if not os.path.isdir(root):
             continue
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
@@ -211,13 +242,46 @@ def find_by_name(name: str, gov, *, want_dir: bool | None = None, limit: int = 6
             names = ([] if want_dir is True else filenames) + ([] if want_dir is False else dirnames)
             for fn in names:
                 scanned += 1
-                if _squash(fn.lower()) == target:
+                t = name_tier(target, fn)
+                if t >= min_tier:
                     full = canon(os.path.join(dirpath, fn))
-                    if gov.readable(full) and full not in found:
-                        found.append(full)
-            if len(found) >= limit or scanned > SEARCH_MAX_FILES * 5 or time.monotonic() - t0 > SEARCH_BUDGET_S * 2:
-                return found
-    return found
+                    if not gov.off_limits(full) and t > hits.get(full, 0):
+                        hits[full] = t
+            if scanned > FIND_MAX_ITEMS or time.monotonic() - t0 > FIND_BUDGET_S:
+                stopped = True
+                break
+        if stopped:
+            break
+    ranked = sorted(hits.items(), key=lambda kv: (-kv[1], kv[0].count("/"), kv[0].lower()))
+    return [(t, p) for p, t in ranked], scanned, stopped
+
+
+def _resolve_find(args, root, services=None):
+    folder = args.get("folder") or str((services or {}).get("home") or Path.home())
+    return [("path", canon(folder, root), "look", "folder")]
+
+
+def find(args, ctx):
+    """fs.find: look for something by name under a folder (Home if none given), close matches included."""
+    root = _p(ctx, "folder")
+    if not root.is_dir():
+        raise ToolError(f"{root} isn't a folder")
+    kind = str(args.get("kind") or "").lower()
+    want_dir = True if kind.startswith("folder") else False if kind.startswith("file") else None
+    matches, scanned, stopped = find_named(args["name"], [str(root)], ctx.gov, want_dir=want_dir)
+    best = matches[0][0] if matches else 0
+    top = [(t, p) for t, p in matches if t == best]
+    rows = [f"{p}{'/' if os.path.isdir(p) else ''}  ({TIER_WORDS[t]})" for t, p in matches[:FIND_MAX_RESULTS]]
+    note = "\n(stopped early: very many files; a smaller folder may find more)" if stopped else ""
+    if not matches:
+        summary = f"Looked for '{args['name']}' in {root.name or root}: nothing found"
+    elif len(top) == 1:
+        summary = f"Found '{args['name']}': {top[0][1]}"
+    else:
+        summary = f"Found {len(top)} things called '{args['name']}' in {root.name or root}"
+    out = (f"Looked under {root} for anything named like '{args['name']}' ({plural(scanned, 'item')} checked):\n"
+           + ("\n".join(rows) or "nothing found") + note)
+    return summary, out, {"matches": matches, "scanned": scanned, "stopped": stopped, "root": str(root)}
 
 
 def search(args, ctx):
@@ -269,7 +333,9 @@ def search(args, ctx):
     what = " and ".join(x for x in [f"named {args['name']}" if args.get("name") else "",
                                     f"containing \"{args['text']}\"" if args.get("text") else ""] if x) or "everything"
     summary = f"Searched {root.name or root} for {what}: {len(found)} found"
-    out = f"Under {root} ({plural(scanned, 'item')} checked):\n" + ("\n".join(found) or "nothing found")
+    empty = "nothing found" + (" here. Use fs.find to look everywhere in Home, close matches included."
+                               if args.get("name") and loose else "")
+    out = f"Under {root} ({plural(scanned, 'item')} checked):\n" + ("\n".join(found) or empty)
     return summary, out + (f"\n({stopped})" if stopped else "")
 
 
@@ -555,6 +621,11 @@ def capabilities() -> list[Capability]:
           {"folder": ("str", True, "where to look"), "name": ("str", False, "part of the name, or a pattern like *.pdf"),
            "text": ("str", False, "text a file must contain")}, [("path", "folder", "look")], search,
           ask_words="search {folder}"),
+        C("fs.find", "look", 60000, "Find a file or folder by name anywhere under a folder (Home if you leave folder "
+          "out). Capitals, spaces, dashes and underscores don't matter, and close matches count. Best matches first.",
+          {"name": ("str", True, "what it's called, as Ian said it"), "folder": ("str", False, "where to start; "
+           "default Home"), "kind": ("str", False, "file or folder, if you know")}, [], find, _resolve_find,
+          ask_words="look through {folder} to find something"),
         C("fs.create_file", "make", 5000, "Make a NEW text file. Refuses if it already exists.",
           {"path": ("str", True, "new file path"), "content": ("str", True, "the full text")},
           [("path", "path", "make")], create_file, ask_words="create {path}"),

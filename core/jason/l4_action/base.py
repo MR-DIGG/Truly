@@ -47,6 +47,7 @@ class ToolResult:
     error: str = ""
     denied: bool = False
     tool_request_id: str = ""
+    data: object = None       # structured result for code (fs.find's matches), never shown to the model
 
 
 @dataclass

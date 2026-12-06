@@ -67,6 +67,9 @@ class Rig:
                            memory=self.memory, persona=self.persona, gov=self.gov, actions=Actions(self.bus, self.gov),
                            models=Models(), hub=self.hub)
         self.perception = Perception(self.bus)
+        (self.proj / "home").mkdir(exist_ok=True)
+        self.brain.actions.services["home"] = self.proj / "home"   # never search the real home folder in tests
+        self.gov.policy.setdefault("escalation", {})["ask_timeout_s"] = 1   # an unanswered ask ends fast here
 
     def say(self, text: str, wait: float = 10.0) -> tuple[str, list[dict]]:
         p = self.perception.perceive(text)
@@ -113,7 +116,7 @@ class TestFastPath(unittest.TestCase):
         self.assertEqual(route["payload"]["path"], "one")
         call = next(e for e in self.rig.events if e["type"] == "brain.step.model_call" and e["request_id"] == rid)
         self.assertTrue(call["payload"]["cached"])
-        self.assertTrue(call["payload"]["prompt_version"].startswith("base@10+turn@1+living@v"))
+        self.assertTrue(call["payload"]["prompt_version"].startswith("base@10+turn@2+living@v"))
         self.assertEqual({a["kind"] for a in call["artifacts"]}, {"prompt", "model_output"})
 
     def test_memory_carries_the_conversation(self):
