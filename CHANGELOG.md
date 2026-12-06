@@ -3,6 +3,10 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-06
+- **No workspace; budgets per kind of work; she waits for Ian (ADR-0025).** Ian: "Fuck the workspace entirely… separate them by task… not just give up when she asks permission."
+  - Her own folder is fully look-only; undo sets things aside in `data/undone/`. Base prompt v10.
+  - Per job: 60 looks/searches, 40 file changes, 25 removals, 40 app actions, 15 other, 150 in all (`[budgets]`, policy v4). Per-step cap is only a backstop.
+  - Permission questions wait up to an hour and the job carries on; waiting doesn't count against her 10 minutes of working time; a "no" skips that part instead of ending the job.
 - **Honest replies, and apps only speak when asked (ADR-0024).** Ian: "she said she did something that she didnt do", "she was supposed to be controlling them", "I really want her to not fail".
   - L3 keeps a record of every tool call in a request and feeds it to the draft as DONE / NOT DONE. A reply that claims an action no tool did, or names a file no tool showed, is replaced with a plain account of what happened (`grounded_fallback`).
   - Prompts: act v3 (search before using a path, retry with the real one, finish every part, check), draft v3, critique v3 (admitting what wasn't done passes; never ask her to claim it was).

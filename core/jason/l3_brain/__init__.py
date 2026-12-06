@@ -57,7 +57,7 @@ def act_schema(tools: list[str]) -> dict:
     return {"type": "object", "properties": {
         "thought": {"type": "string"}, "tool": {"type": "string", "enum": tools + ["done"]},
         "args": {"type": "object"}, "notes": {"type": "string"}}, "required": ["thought", "tool", "args", "notes"]}
-MAX_TOOLS_PER_STEP = 10
+MAX_TOOLS_PER_STEP = 150  # the per-kind budgets in L4 decide; this is only a backstop
 RESULT_CHARS = 6000        # one tool result as the model sees it
 OLD_RESULT_CHARS = 600     # earlier results are shortened so the context stays small
 
@@ -312,6 +312,10 @@ class Brain:
         return self.bus.publish(type, {"request_id": rid, **payload} if type.startswith(("brain.", "voice.")) else payload,
                                 request_id=rid, thread_id=thread, span_id=span, parent_span_id=root,
                                 artifacts=artifacts, level=level)
+
+    def _busy_ms(self, t0: float, rid: str) -> float:
+        """Her own working time on a request: waiting for Ian's answer doesn't count (2026-12-06)."""
+        return (time.perf_counter() - t0 - self.actions.waited_s.get(rid, 0.0)) * 1000
 
     def _check(self, t0: float) -> None:
         if self.cancel.is_set() or self.gov.killed():
@@ -578,7 +582,7 @@ class Brain:
 
     # ---------------------------------------------------------------- deliberate path
     def _deliberate(self, p, r, ctx, rid, thread, root, t0, st) -> str:
-        hard_ms = float(self.gov.bound("hard_request_ms", 180000))
+        hard_ms = float(self.gov.bound("hard_request_ms", 600000))
         max_loops = int(self.gov.bound("max_critique_loops", 2))
         max_steps = min(4, int(self.gov.bound("max_steps_per_request", 12)))
 
@@ -611,14 +615,14 @@ class Brain:
         return self._after_plan(p, r, ctx, rid, thread, root, t0, st, steps)
 
     def _after_plan(self, p, r, ctx, rid, thread, root, t0, st, steps) -> str:
-        hard_ms = float(self.gov.bound("hard_request_ms", 180000))
+        hard_ms = float(self.gov.bound("hard_request_ms", 600000))
         max_loops = int(self.gov.bound("max_critique_loops", 2))
         # ACT per step (each step may call tools)
         notes: list[str] = []
         plan_txt = "\n".join(f"{s['id']}: {s['goal']}" for s in steps)
         for s in steps:
             self._check(t0)
-            if (time.perf_counter() - t0) * 1000 > hard_ms:
+            if self._busy_ms(t0, rid) > hard_ms:
                 st["flags"].append("truncated_plan")
                 break
             span = ulid()
@@ -660,7 +664,7 @@ class Brain:
                 "verdict": verdict, "loop_index": loop, "checks": checks, "revise_notes": notes_txt, "summary": summary[:140]})
             if verdict == "accept":
                 break
-            if loop >= max_loops - 1 or (time.perf_counter() - t0) * 1000 > hard_ms:
+            if loop >= max_loops - 1 or self._busy_ms(t0, rid) > hard_ms:
                 st["flags"].append("critique_exhausted")
                 break
             loop += 1
@@ -699,7 +703,7 @@ class Brain:
         for p in self.gov.places.listing():
             rows.append(f"- {p['path']}: {words.get(p['level'], p['level'])}")
         rows.append("- Anywhere else: you must ask first (the tool asks Ian for you). Removing anything always asks.")
-        rows.append("- Your own app folder is look only, except its workspace (yours for scratch work).")
+        rows.append("- Your own app folder is look only. You have no scratch folder: make things where Ian asks.")
         return "\n".join(rows)
 
     def _act_step(self, p, ctx, s, plan_txt, notes, rid, thread, root, span, t0, st) -> tuple[str, float, int]:
@@ -753,7 +757,7 @@ class Brain:
             out = r.output if len(r.output) <= RESULT_CHARS else r.output[:RESULT_CHARS] + "\n…(cut)"
             turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
                       {"role": "user", "content": f"RESULT of {tool}: {'ok' if r.ok else 'not ok'}\n{out}"}]
-            if failures >= 3:
+            if failures >= 5:
                 return "\n".join(log + ["(stopped: tools kept failing)"]), total_ms, used
         return "\n".join(log), total_ms, used
 
