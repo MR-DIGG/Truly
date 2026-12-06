@@ -13,6 +13,9 @@ All notable changes to the Jason design. Newest first.
   - `fs.search` plain names ignore capitals, spaces, dashes and underscores. Tool calls per step 6 → 10.
   - App notices are off per app until Ian picks "Let it send notes" (`POST /v1/connections/notices`); a quiet notice gets `{"ok": true, "shown": false}`.
 
+## 2026-12-06
+- **Quitting is easy to find (ADR-0023 follow-up).** Ian couldn't find a way to exit. New **Quit Truly** button in the window's sidebar (`POST /api/control/quit`, the same clean stop as the tray's "Exit Truly"). The tray icon is checked after it's added (retried while the taskbar starts); if Windows refuses it, or once Truly has stopped, closing the window really closes. Tray problems are logged to `data/logs/window.log`. The close notice says where the tray icon hides (^ by the clock).
+
 ## 2026-12-05
 - **Icon fix.** Ian: "truly still has no icon." The window and taskbar now get Truly's icon explicitly (pywebview's own fallback came up blank); the tray loads the small icon size; the icon is redrawn in the Forest colours (green tile, cream line, gold dot). The window process now logs to `data/logs/window.log`.
 - **Truly lives in the tray and can listen in the background (ADR-0023).** Ian: "stay up in the background until exited from icon… a live monitoring mode… record maybe 10 minutes of audio… transcribe at request."

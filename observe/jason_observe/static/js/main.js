@@ -312,6 +312,7 @@ function renderHeader() {
     fake.textContent = "No model is installed yet, so a stand-in brain is playing pretend requests to show how the dashboard works. Run install-jason.cmd to install Truly's brain.";
     const stop = $("#stop");
     stop.hidden = !status || status.core_down;
+    $("#quit").hidden = !status || status.core_down;
 }
 // ------------------------------------------------------------------ Now / trace hero
 function currentRequest() {
@@ -1135,7 +1136,7 @@ function renderLive() {
         liveNote ? h("span", { class: "live-hint warn" }, liveNote) : null,
         h("details", { class: "live-opts" }, h("summary", {}, "Listening and start-up"), h("label", {}, h("input", { type: "checkbox", checked: L.keep_audio,
             onchange: (e) => postLive("/v1/live", { keep_audio: e.target.checked }) }), ` Keep the last ${mins} minutes of sound (in memory only) so she can write it out`), h("label", {}, h("input", { type: "checkbox", checked: L.start_in === "tray",
-            onchange: (e) => postLive("/v1/live", { start_in: e.target.checked ? "tray" : "window" }) }), " Start Truly in the tray (no window until you click her icon)"), h("p", { class: "live-hint" }, "Closing this window keeps Truly running in the tray. Right-click her icon to exit.")),
+            onchange: (e) => postLive("/v1/live", { start_in: e.target.checked ? "tray" : "window" }) }), " Start Truly in the tray (no window until you click her icon)"), h("p", { class: "live-hint" }, "Closing this window keeps Truly running in the tray (look under the ^ by the clock). To close her completely, use Quit Truly below, or right-click her tray icon.")),
     ];
     box.replaceChildren(...parts.filter((n) => n !== null));
 }
@@ -1155,8 +1156,26 @@ function wireStop() {
         btn.textContent = "Stopping";
     });
 }
+let quitArmed = 0;
+function wireQuit() {
+    // ADR-0023: a normal, clean quit from inside the window (the same as "Exit Truly" in the tray)
+    const btn = $("#quit");
+    btn.addEventListener("click", async () => {
+        if (!quitArmed) {
+            btn.textContent = "Click again to quit";
+            btn.classList.add("armed");
+            quitArmed = window.setTimeout(() => { quitArmed = 0; btn.textContent = "Quit Truly"; btn.classList.remove("armed"); }, 3000);
+            return;
+        }
+        clearTimeout(quitArmed);
+        quitArmed = 0;
+        btn.textContent = "Quitting…";
+        await fetch("/api/control/quit", { method: "POST" }).catch(() => undefined);
+    });
+}
 async function boot() {
     wireStop();
+    wireQuit();
     connectChannel();
     try {
         const rows = await api.traces("", 8);
