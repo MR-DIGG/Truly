@@ -18,7 +18,7 @@ Here is how that works with your app:
 1. **A list of commands Truly may use.** This is the most important part, and it's yours to decide. Each command is one thing your app can do, with a plain description, what Truly needs to give it, and whether it only looks, adds something, changes something, or removes something. Section 1 is a worksheet to write this list.
 2. **One small text file,** `truly-connection.toml`, that holds that list plus your app's name and how to start it. Section 2 shows it.
 3. **A "background mode" in your app:** started with `--truly-background`, it shows no window, only its tray icon, and listens for Truly's requests on this PC. When Truly says she's done, it closes. Sections 3 and 4.
-4. **Optionally, notices:** your app can tell Truly when something happens ("your render finished"), and she passes it on to Ian.
+4. **Optionally, notices:** your app can tell Truly when something happens ("your render finished"), and she passes it on to Ian. Notices are **off until Ian turns them on** for your app; until then they're quietly dropped. Your app never makes Truly do anything: she asks, your app answers.
 
 **What Ian sees:** when your file appears, Truly tells him "Media Maker wants to connect to me." He reads your description and your command list in Truly's dashboard and turns it on. Commands that only *look* or *add* run straight away. Commands that *change* something ask Ian first, until he says "always". Commands that *remove* something ask him every time. If your file changes later, the connection switches off until he approves it again.
 
@@ -203,7 +203,8 @@ X-Truly-Secret: <your secret>
 
 - `name` must be one of the `[[notices]]` in your file. `message` is one or two plain sentences (500 characters max).
 - Truly shows it in her chat and dashboard, and remembers it, so Ian can ask "what did Media Maker say?"
-- Replies: 200 `{"ok": true}`; 403 wrong secret; 409 Ian hasn't turned you on; 400 unknown notice name or empty message; 429 more than 30 a minute.
+- Notices are off for every app until Ian picks "Let it send notes" in Truly's Tools tab. While they're off you get 200 `{"ok": true, "shown": false}` and nothing is shown; don't retry.
+- Replies: 200 `{"ok": true, "shown": true}`; 403 wrong secret; 409 Ian hasn't turned you on; 400 unknown notice name or empty message; 429 more than 30 a minute.
 - Send it from your app's own process, not from a web page: Truly refuses requests that come from browser pages.
 - Port 7342 is Truly's default. If Truly isn't running, the request fails; drop the notice or try later.
 

@@ -86,6 +86,7 @@ class Connection:
     ask: set = field(default_factory=set)      # actions Ian wants asked every time
     proc: object = None       # the process, when Truly started the app herself
     last_used: float = 0.0
+    notices_on: bool = False  # Ian lets this app put notes in Truly's window (off until he says so)
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "description": self.description, "maker": self.maker,
@@ -97,7 +98,8 @@ class Connection:
                              "rule": "ask" if a.name in self.ask or a.effect == "remove" else
                              "always" if a.name in self.always or a.effect in ("look", "make") else "ask"}
                             for a in self.actions.values()],
-                "notices": [{"name": k, "description": v} for k, v in self.notices.items()]}
+                "notices": [{"name": k, "description": v} for k, v in self.notices.items()],
+                "notices_on": self.notices_on}
 
 
 class ManifestError(ValueError):
@@ -268,6 +270,7 @@ class Connections:
                 st = self._state.get(cid, {})
                 old = self.items.get(cid)
                 c.always, c.ask = set(st.get("always", [])), set(st.get("ask", []))
+                c.notices_on = bool(st.get("notices")) and st.get("hash") == c.hash
                 if st.get("hash") == c.hash:
                     c.state = "on" if st.get("enabled") else "off"
                 else:
@@ -304,6 +307,20 @@ class Connections:
                                             "summary": f"{c.name} turned {c.state}"[:140]})
         if on and c.reach["kind"] == "http":
             threading.Thread(target=self.check_health, args=(cid,), daemon=True).start()
+        return c
+
+    def set_notices(self, cid: str, on: bool, actor: str = "ian") -> Connection:
+        """Whether this app may put notes in Truly's window. Off by default (Ian, 2026-12-06): apps answer Truly,
+        they don't talk over her."""
+        with self._lock:
+            c = self.items.get(cid)
+            if c is None:
+                raise KeyError(cid)
+            c.notices_on = bool(on)
+            self._state.setdefault(cid, {})["notices"] = c.notices_on
+            self._save()
+        self.publish("connection.changed", {"connection_id": cid, "state": c.state, "actor": actor,
+                                            "summary": f"{c.name}: notes {'on' if on else 'off'}"[:140]})
         return c
 
     def set_rule(self, cid: str, action: str, rule: str, actor: str = "ian") -> None:
@@ -582,6 +599,9 @@ class Connections:
             return 403, {"ok": False, "error": "unknown app or wrong secret"}
         if c.state != "on":
             return 409, {"ok": False, "error": "Ian hasn't turned this connection on"}
+        if not c.notices_on:
+            return 200, {"ok": True, "shown": False,
+                         "note": "Ian hasn't turned on notes from this app, so it wasn't shown"}
         name = str(body.get("name", ""))
         if name not in c.notices:
             return 400, {"ok": False, "error": f"'{name}' isn't one of the notices in your connection file"}
@@ -598,7 +618,7 @@ class Connections:
                                              "summary": f"{c.name}: {message}"[:140]}, thread_id="main")
         if self.on_notice:
             self.on_notice(c, name, message)
-        return 200, {"ok": True}
+        return 200, {"ok": True, "shown": True}
 
     def listing(self) -> dict:
         with self._lock:
