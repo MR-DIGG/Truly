@@ -168,7 +168,7 @@ class TestExitCriterion(unittest.TestCase):
             rig.mock.script = act_script([("fs.read", {"path": str(f)})])
             rid, out = rig.say("read x.txt in the Elsewhere folder")  # nobody answers
             denied = [e["payload"] for e in tool_events(rig, "tool.denied") if e["request_id"] == rid]
-            self.assertEqual(denied[0]["reason"], "no answer within the time limit")
+            self.assertEqual(denied[0]["reason"], "no answer within an hour")
             self.assertNotIn("tool.started", rig.types(rid))
             rig.ask_answerer("deny")
             rid, out = rig.say("read x.txt in the Elsewhere folder")
@@ -189,13 +189,13 @@ class TestPlaces(unittest.TestCase):
     def d(self, path, effect="look"):
         return self.gov.decide("x", [("path", canon(path), effect)]).decision
 
-    def test_her_own_folder_is_look_only_except_workspace(self):
+    def test_her_own_folder_is_look_only(self):
         self.assertEqual(self.d(self.root / "config" / "policy.toml"), "allow")
         self.assertEqual(self.d(self.root / "config" / "evil.toml", "make"), "deny")
         self.assertEqual(self.d(self.root / "config" / "policy.toml", "change"), "deny")
         self.assertEqual(self.d(self.root / "data" / "places.json", "change"), "deny", "she can't edit her own permissions")
         self.assertEqual(self.d(self.root / "core", "remove"), "deny")
-        self.assertEqual(self.d(self.root / "workspace" / "draft.md", "make"), "allow")
+        self.assertEqual(self.d(self.root / "workspace" / "draft.md", "make"), "deny", "no workspace (ADR-0025)")
         self.gov.places.set(str(self.root / "config"), "change")
         self.assertEqual(self.d(self.root / "config" / "policy.toml", "change"), "deny", "no place unlocks her own code")
 
@@ -205,7 +205,7 @@ class TestPlaces(unittest.TestCase):
         self.assertEqual(self.d(home / "Documents"), "ask")
         self.assertEqual(self.d(home / "Desktop" / "new.txt", "make"), "ask")
         self.assertEqual({p["path"] for p in self.gov.places.listing()},
-                         {canon(self.root), canon(self.root / "workspace")})
+                         {canon(self.root)})
         self.gov.places.set(str(home / "Desktop"), "change")
         self.assertEqual(self.d(home / "Desktop" / "new.txt", "make"), "allow")
         self.assertEqual(self.d(home / "Desktop" / "new.txt", "change"), "allow", "changes are undoable")
@@ -363,7 +363,7 @@ class TestFileBasics(unittest.TestCase):
         r = self.inv("fs.undo", {})
         self.assertTrue(r.ok, r.error)
         self.assertFalse((h / "new.md").exists())
-        self.assertEqual(len(list((self.rig.proj / "workspace" / "undone").rglob("new.md"))), 1, "set aside, not deleted")
+        self.assertEqual(len(list((self.rig.data / "undone").rglob("new.md"))), 1, "set aside, not deleted")
         self.assertTrue(self.inv("fs.undo", {}).ok)
         self.assertEqual((h / "Box" / "b.txt").read_text(encoding="utf-8"), "one")
         self.assertTrue(self.inv("fs.undo", {}).ok)
@@ -413,12 +413,22 @@ class TestFileBasics(unittest.TestCase):
     def test_unknown_tool_and_budget(self):
         self.assertIn("no tool called", self.inv("fs.format_disk", {}).error)
         self.assertIn("no tool called", self.inv("proc.run_script", {}).error, "the sandbox is gone (ADR-0017)")
-        self.rig.gov.policy["budgets"]["tool_calls_per_request"] = 2
+        # budgets are per kind of work (2026-12-06): using up one kind leaves the others
+        self.rig.gov.policy["budgets"].update({"other": 2, "looking": 3})
         for _ in range(2):
             self.assertTrue(self.rig.inv("clock.now", {}, rid="b").ok)
         r = self.rig.inv("clock.now", {}, rid="b")
         self.assertTrue(r.denied)
-        self.assertIn("policy.budget.exhausted", [e["type"] for e in self.rig.events])
+        self.assertIn("used all 2 other actions", r.error)
+        ex = [e["payload"] for e in self.rig.events if e["type"] == "policy.budget.exhausted"]
+        self.assertEqual(ex[-1]["meter"], "other")
+        for _ in range(3):
+            self.assertTrue(self.rig.inv("fs.list", {"path": str(self.h)}, rid="b").ok, "looking has its own budget")
+        self.assertIn("looks and searches", self.rig.inv("fs.list", {"path": str(self.h)}, rid="b").error)
+        self.rig.gov.policy["budgets"].update({"tool_calls_per_request": 2})
+        self.assertTrue(self.rig.inv("fs.list", {"path": str(self.h)}, rid="c").ok)
+        self.assertTrue(self.rig.inv("clock.now", {}, rid="c").ok)
+        self.assertIn("actions in all", self.rig.inv("clock.now", {}, rid="c").error)
 
 
 class TestDrives(unittest.TestCase):

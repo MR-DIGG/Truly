@@ -163,6 +163,21 @@ class Asks:
             return [{"tool_request_id": k, **v["info"]} for k, v in self._pending.items()]
 
 
+# Actions per job, by kind of work (Ian, 2026-12-06: "separate them by task"). policy.toml [budgets] can change them.
+DEFAULT_BUDGETS = {"looking": 60, "changing": 40, "removing": 25, "apps": 40, "other": 15,
+                   "tool_calls_per_request": 150}
+BUDGET_WORDS = {"looking": "looks and searches", "changing": "file changes", "removing": "removals",
+                "apps": "app actions", "other": "other actions", "tool_calls_per_request": "actions in all"}
+
+
+def budget_kind(cap: Capability) -> str:
+    if cap.source != "built in" or cap.name == "pc.open":
+        return "apps"
+    if cap.name.startswith(("clock.", "listen.")):
+        return "other"
+    return {"look": "looking", "make": "changing", "change": "changing", "remove": "removing"}.get(cap.effect, "other")
+
+
 class Actions:
     def __init__(self, bus: EventBus, gov: Governance, *, root: Path | None = None, data_dir: Path | None = None,
                  reminders=None, opener: Callable[[str], None] | None = None, artifacts=None, drives=None,
@@ -175,8 +190,9 @@ class Actions:
         self.services = {"reminders": reminders, "opener": opener, "journal": self.journal, "drives": drives,
                          "connections": connections}
         self.asks = Asks()
+        self.waited_s: dict[str, float] = {}  # request id -> seconds spent waiting for Ian (not her working time)
         self.asker: Callable[[str, dict], None] | None = None   # set by the brain: shows the question to Ian
-        self._calls: dict[str, int] = {}
+        self._calls: dict[str, dict[str, int]] = {}  # request id -> actions used per kind
 
     # services can be swapped after construction (the host and tests do)
     @property
@@ -287,18 +303,30 @@ class Actions:
             return done(ToolResult(False, error="; ".join(errors), output="ERROR: " + "; ".join(errors),
                                    summary=f"{cap.name}: {'; '.join(errors)}"[:140]))
 
-        # budget (permissions-model.md §3 step 2)
-        limit = int(self.gov.policy.get("budgets", {}).get("tool_calls_per_request", 20))
-        used = self._calls.get(request_id, 0) + (0 if cap.name in INTERNAL else 1)
-        self._calls[request_id] = used
-        if len(self._calls) > 200:
-            self._calls = dict(list(self._calls.items())[-100:])
-        if used > limit:
-            pub("policy.budget.exhausted", {"meter": "tool_calls_per_request", "used": used, "limit": limit}, "warn")
-            pub("tool.denied", {"tool_request_id": tid, "reason": f"more than {limit} tool calls in one request",
-                                "decided_by": "policy"}, "warn")
-            return done(ToolResult(False, denied=True, error="tool budget used up", summary=f"{cap.name}: budget used up",
-                                   output=f"DENIED: you've used {limit} tools on this request. Stop and answer with what you have."))
+        # budget (permissions-model.md §3 step 2), counted per kind of work (Ian, 2026-12-06): looking through
+        # folders one at a time doesn't eat into the actions she needs for apps or changes.
+        if cap.name not in INTERNAL:
+            kind = budget_kind(cap)
+            budgets = self.gov.policy.get("budgets", {})
+            limit = int(budgets.get(kind, DEFAULT_BUDGETS[kind]))
+            total_limit = int(budgets.get("tool_calls_per_request", DEFAULT_BUDGETS["tool_calls_per_request"]))
+            counts = self._calls.setdefault(request_id, {})
+            counts[kind] = counts.get(kind, 0) + 1
+            counts["all"] = counts.get("all", 0) + 1
+            if len(self._calls) > 200:
+                self._calls = dict(list(self._calls.items())[-100:])
+            over = ((kind, counts[kind], limit) if counts[kind] > limit else
+                    ("tool_calls_per_request", counts["all"], total_limit) if counts["all"] > total_limit else None)
+            if over:
+                meter, used, lim = over
+                pub("policy.budget.exhausted", {"meter": meter, "used": used, "limit": lim}, "warn")
+                what = BUDGET_WORDS.get(meter, "actions")
+                pub("tool.denied", {"tool_request_id": tid, "reason": f"more than {lim} {what} in one job",
+                                    "decided_by": "policy"}, "warn")
+                return done(ToolResult(False, denied=True, error=f"used all {lim} {what} for this job",
+                                       summary=f"{cap.name}: used all {lim} {what}",
+                                       output=f"DENIED: you've used all {lim} {what} for this job. Do the other parts "
+                                              "if you can, then tell Ian plainly what you didn't get to."))
 
         pub("tool.permission.query", {"tool_request_id": tid, "effect": cap.effect, "scope": scope,
                                       "targets": [{"kind": k, "value": str(v), "effect": e} for k, v, e, _ in targets]})
@@ -315,12 +343,13 @@ class Actions:
                 if answer == "always" and d.offer:
                     self._remember(d.offer, pub)
             else:
-                why = {"deny": "Ian said no", "timeout": "no answer within the time limit",
+                why = {"deny": "Ian said no", "timeout": "no answer within an hour",
                        "cancelled": "the request was stopped"}.get(answer, "not allowed")
                 pub("tool.denied", {"tool_request_id": tid, "reason": why,
                                     "decided_by": "policy" if answer == "cancelled" else "user"}, "warn")
                 return done(ToolResult(False, denied=True, error=why, summary=f"{cap.name}: {why}",
-                                       output=f"DENIED: {why}. Don't retry this; tell Ian plainly what you couldn't do."))
+                                       output=f"DENIED: {why}. Don't retry this. Carry on with the other parts of the job, "
+                                              "and tell Ian plainly what you couldn't do."))
         elif d.decision != "allow":
             self.gov.audit.append({"kind": "deny", "tool_request_id": tid, "capability": cap.name, "scope": scope,
                                    "reason": d.reason, "request_id": request_id})
@@ -417,8 +446,13 @@ class Actions:
             self.asks.wait(tid, 0)
             return "deny"
         self.asker(tid, info)
-        timeout = float(self.gov.policy.get("escalation", {}).get("ask_timeout_s", 120))
-        return self.asks.wait(tid, timeout, cancel)
+        # She waits for Ian's answer, then carries on (2026-12-06): an hour, or until he stops her.
+        timeout = float(self.gov.policy.get("escalation", {}).get("ask_timeout_s", 3600))
+        t = time.monotonic()
+        try:
+            return self.asks.wait(tid, timeout, cancel)
+        finally:
+            self.waited_s[request_id] = self.waited_s.get(request_id, 0.0) + time.monotonic() - t
 
 
 def catalog_for_prompt() -> str:

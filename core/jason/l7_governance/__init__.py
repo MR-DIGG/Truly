@@ -199,10 +199,10 @@ class Governance:
                    else path_matches(path, [p], self.root) for p in pats)
 
     def own_folder_locked(self, path: str) -> bool:
-        """Truly's own folder is look-only to her tools, except workspace/ (non-negotiable 7, ADR-0017 §1).
+        """Truly's own folder is look-only to her tools (non-negotiable 7, ADR-0017 §1; no workspace since ADR-0025).
         No place Ian adds can change this: otherwise she could edit her code, policy or persona around the gate."""
         root = canon(self.root)
-        return covers(root, path) and not covers(root + "/workspace", path)
+        return covers(root, path)
 
     def readable(self, path: str) -> bool:
         """For listings and searches: may this path be shown without asking? (no off-limits, inside a look place)"""
@@ -257,7 +257,7 @@ class Governance:
             return Decision("deny", "3 off limits", f"{value} is off limits")
         writes = effect in ("make", "change", "remove")
         if writes and self.own_folder_locked(value):
-            return Decision("deny", "4 her own folder", "Truly's own folder is look-only (except her workspace)")
+            return Decision("deny", "4 her own folder", "Truly's own folder is look-only")
         if effect in ("change", "remove") and self.protected(value):
             return Decision("deny", "4 protected", f"{value} is a main folder; it can't be moved, renamed or removed")
         level, place = self.places.level_of(value)

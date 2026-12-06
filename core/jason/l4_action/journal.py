@@ -6,7 +6,7 @@ data/journal.ndjson, one record per change, newest last:
 Undo kinds:
     move_back       {"now": path, "was": path}           move or rename: put it back
     restore         {"path": path, "backup": path}       edit: the old version comes back (the current one is backed up)
-    set_aside       {"path": path}                       a new file or copy: moved to workspace/undone/, never deleted
+    set_aside       {"path": path}                       a new file or copy: moved to data/undone/, never deleted
     remove_folder   {"path": path}                       a new folder: removed if it's still empty
     recreate_folder {"path": path}                       a removed empty folder: made again
 Undoing is itself a change and goes through the same permission check (L4 pipeline, capability fs.undo).

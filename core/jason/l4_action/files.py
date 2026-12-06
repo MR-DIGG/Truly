@@ -465,7 +465,7 @@ def undo(args, ctx):
             raise ToolError(f"{p} isn't there any more")
         if p.is_file() and u.get("sha256") and _sha(p) != u["sha256"]:
             raise ToolError(f"{p.name} has changed since I made it, so I'm leaving it alone")
-        aside = ctx.root / "workspace" / "undone" / e["id"]
+        aside = ctx.data_dir / "undone" / e["id"]
         aside.mkdir(parents=True, exist_ok=True)
         shutil.move(str(p), str(aside / p.name))
         for f in u.get("folders", []):
@@ -473,7 +473,7 @@ def undo(args, ctx):
                 os.rmdir(f)          # only folders she made for it, and only if empty
             except OSError:
                 break
-        done = f"Took away {p.name} (it's set aside in Truly's workspace/undone, not deleted)"
+        done = f"Took away {p.name} (it's set aside in Truly's data/undone, not deleted)"
     elif k == "remove_folder":
         if not p.is_dir():
             raise ToolError(f"{p} isn't there any more")

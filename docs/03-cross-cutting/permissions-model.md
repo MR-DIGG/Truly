@@ -14,12 +14,12 @@ How Truly gets access to things on Ian's PC, and how that access stays bounded. 
 
 | Where | Look | Make / change | Remove |
 |---|---|---|---|
-| A `change` place (default: only Truly's workspace; Ian adds others, ADR-0021) | yes | yes (journaled, undoable) | asks |
+| A `change` place (default: none; Ian adds them, ADR-0025) | yes | yes (journaled, undoable) | asks |
 | A `look` place (default: Truly's own folder) | yes | asks | asks |
 | An `off` place | never | never | never |
 | Anywhere else | asks | asks | asks |
 | Off limits (`.ssh`, `AppData`, key files, `.env`…) | never | never | never |
-| Truly's own folder outside `workspace/` | (by place) | never, whatever place covers it | never |
+| Truly's own folder (no workspace since ADR-0025) | (by place) | never, whatever place covers it | never |
 | Protected folders themselves (home, main folders, drive roots, Truly's folder) | (by place) | can't be moved or renamed | never |
 | Apps by name | on the apps list | | |
 | A connected app (when Ian has turned it on) | yes | make yes; change asks until "Always" | asks |
@@ -31,7 +31,7 @@ How Truly gets access to things on Ian's PC, and how that access stays bounded. 
 1. **Kill switch** → deny.
 2. **No targets** (the clock, her reminders, her own persona and voice which have their own gates) → allow (`built_in`).
 3. **Odd paths** (network, device, NTFS streams) and **off limits** → deny.
-4. **Her own folder** for make/change/remove (except `workspace/`), **protected folders** for change/remove → deny.
+4. **Her own folder** for make/change/remove (all of it, ADR-0025), **protected folders** for change/remove → deny.
 5. **Place is off** → deny.
 6. **Remove** → ask, with no "Always".
 7. **Inside a place with enough level** (look needs look or change; make and change need change), **app on the list**, **connected app on and the action allowed** → allow.
@@ -47,7 +47,7 @@ The question is a template (L4 §9): what, where, why she needs to ask, whether 
 
 ## 5. Undo
 
-Every make and change goes in `data/journal.ndjson` with how to reverse it (ADR-0017 §3). `fs.undo` and the Tools tab's Undo buttons reverse one change at a time, through the same permission check. Nothing in L4 deletes a file: undoing a new file sets it aside in `workspace/undone/`.
+Every make and change goes in `data/journal.ndjson` with how to reverse it (ADR-0017 §3). `fs.undo` and the Tools tab's Undo buttons reverse one change at a time, through the same permission check. Nothing in L4 deletes a file: undoing a new file sets it aside in `data/undone/`.
 
 ## 6. Audit
 

@@ -8,7 +8,7 @@ Double-click Truly.exe and it does what start-jason.cmd used to do:
 Started from a terminal, it keeps printing there and Ctrl+C stops it too.
 
 Everything it reads and writes lives in the folder Truly.exe sits in (ADR-0009): config/, persona/, models/,
-runtime/, data/, workspace/. The program code itself is inside the exe. On first run it writes the default
+runtime/, data/. The program code itself is inside the exe. On first run it writes the default
 config and persona files if they're missing; it never overwrites one that exists.
 
     Truly.exe              start Truly (the normal double-click); opens her window, or only the tray icon if
