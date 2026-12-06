@@ -33,9 +33,28 @@ def default_script(body: dict) -> str:
         return "Here's the answer in one line."
     if "STAGE: REASON_STEP" in system:
         return "Step done."
+    if "STAGE: TURN" in system:  # ADR-0027: one path; a plain reply is "done" with the words in "reply"
+        reply = "Morning. What are we doing?" if "morning" in last.lower() else "Sure thing, here you go."
+        return json.dumps({"thought": "just answer", "tool": "done", "args": {}, "reply": reply})
     if "STAGE: ACT" in system:
         return json.dumps({"thought": "no tools needed", "tool": "done", "args": {}, "notes": "Step done."})
     return "Morning. What are we doing?" if "morning" in last.lower() else "Sure thing — done."
+
+
+def as_turn(body: dict, text: str) -> str:
+    """ADR-0027: the TURN stage replies in JSON. A test script that returns plain words is wrapped as a finished
+    reply, so tests can keep scripting what Truly says."""
+    msgs = body.get("messages", [])
+    system = msgs[0]["content"] if msgs and msgs[0]["role"] == "system" else ""
+    if "STAGE: TURN" not in system:
+        return text
+    try:
+        d = json.loads(text)
+        if isinstance(d, dict) and "tool" in d:
+            return text
+    except ValueError:
+        pass
+    return json.dumps({"thought": "answer", "tool": "done", "args": {}, "reply": text})
 
 
 class MockLlama:
@@ -72,7 +91,7 @@ class MockLlama:
                 n = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(n))
                 mock.requests.append(body)
-                text = mock.script(body)
+                text = as_turn(body, mock.script(body))
                 time.sleep(mock.prefill_delay_s)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")

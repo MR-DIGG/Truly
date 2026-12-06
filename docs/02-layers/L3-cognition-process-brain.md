@@ -1,5 +1,7 @@
 # L3 — Cognition (the Process Brain)
 
+> **Since ADR-0027 (2026-12-06):** the stage machine below is historical. Every message now runs one TURN loop (`Brain._turn`, `prompts/turn.md`): tools as needed, then `done` with the reply; one honest check in code (`unbacked_claims` → one nudge → `what_happened`); no router model, planner, critique, escalate tag, or length trimming. Read ADR-0027 first.
+
 ## 1. Purpose
 
 L3 is where Jason thinks. It takes a `Percept` and a `Context`, decides how hard to think, thinks that hard, uses tools if needed, drafts an answer, checks it, and commits. Every stage is a named step that emits events, so the whole chain of thought is visible in L6 as it happens.

@@ -110,10 +110,10 @@ class TestFastPath(unittest.TestCase):
                          "memory.write.episodic"):
             self.assertIn(expected, t)
         route = next(e for e in self.rig.events if e["type"] == "brain.route.decided" and e["request_id"] == rid)
-        self.assertEqual(route["payload"]["path"], "fast")
+        self.assertEqual(route["payload"]["path"], "one")
         call = next(e for e in self.rig.events if e["type"] == "brain.step.model_call" and e["request_id"] == rid)
         self.assertTrue(call["payload"]["cached"])
-        self.assertTrue(call["payload"]["prompt_version"].startswith("base@10+reason_fast@6+living@v"))
+        self.assertTrue(call["payload"]["prompt_version"].startswith("base@10+turn@1+living@v"))
         self.assertEqual({a["kind"] for a in call["artifacts"]}, {"prompt", "model_output"})
 
     def test_memory_carries_the_conversation(self):
@@ -140,96 +140,59 @@ class TestShaperInTheLoop(unittest.TestCase):
             rig.close()
 
 
-class TestDeliberateAndEscalation(unittest.TestCase):
-    def test_deliberate_path_runs_every_stage(self):
+class TestOnePath(unittest.TestCase):
+    """ADR-0027: one mind, one path. No mode picker, no planner, no model critique; one honest check in code."""
+
+    def test_every_message_takes_the_one_path(self):
         rig = Rig()
         try:
             rid, out = rig.say("explain why the dashboard is a separate process, step by step")
             self.assertEqual(out[-1]["type"], "done")
-            self.assertEqual(out[-1]["path"], "deliberate")
+            self.assertEqual(out[-1]["path"], "one")
             t = rig.types(rid)
-            for expected in ("brain.plan.created", "brain.step.started", "brain.draft.created",
-                             "brain.critique.completed", "brain.commit"):
+            for expected in ("brain.route.decided", "brain.step.started", "brain.step.completed", "brain.draft.created",
+                             "voice.shaping.completed", "brain.commit"):
                 self.assertIn(expected, t)
-            stages = [m.get("stage") for m in out if m["type"] == "status"]
-            self.assertIn("plan", stages)
-            self.assertIn("critique", stages)
+            for gone in ("brain.plan.created", "brain.critique.completed", "brain.route.escalated"):
+                self.assertNotIn(gone, t)
+            self.assertFalse(any(x in r["messages"][0]["content"] for r in rig.mock.requests
+                                 for x in ("STAGE: PLAN", "STAGE: CRITIQUE", "STAGE: ROUTE", "STAGE: REASON")))
         finally:
             rig.close()
 
-    def test_critique_revise_loop(self):
-        state = {"critiques": 0}
-
+    def test_a_claimed_action_gets_one_nudge_then_the_plain_record(self):
+        # 2026-12-06: "Project renamed to Raw Audio." with no tool call. It never reaches Ian.
         def script(body):
-            sys_text = body["messages"][0]["content"]
-            if "STAGE: CRITIQUE" in sys_text:
-                state["critiques"] += 1
-                if state["critiques"] == 1:
-                    return json.dumps({"verdict": "revise", "checks": [{"name": "length_fits", "pass": False, "note": "too long"}],
-                                       "revise_notes": "two sentences", "tone": "dry"})
-            if "STAGE: DRAFT" in sys_text and "REVISE THE PREVIOUS DRAFT" in sys_text:
-                return "Shorter now. Two sentences."
-            return default_script(body)
-
-        rig = Rig(script)
-        try:
-            rid, out = rig.say("compare the fast path and the deliberate path in detail")
-            self.assertEqual(out[-1]["text"], "Shorter now. Two sentences.")
-            verdicts = [e["payload"]["verdict"] for e in rig.events if e["type"] == "brain.critique.completed" and e["request_id"] == rid]
-            self.assertEqual(verdicts, ["revise", "accept"])
-            self.assertIn("revise-1", [e["payload"].get("step_id") for e in rig.events if e["type"] == "brain.step.started"])
-        finally:
-            rig.close()
-
-    def test_critique_without_a_failed_check_must_accept(self):
-        def script(body):
-            if "STAGE: CRITIQUE" in body["messages"][0]["content"]:
-                return json.dumps({"verdict": "revise", "checks": [{"name": "answers_the_question", "pass": True}],
-                                   "revise_notes": "vibes"})
-            return default_script(body)
-
-        rig = Rig(script)
-        try:
-            rid, _ = rig.say("analyze the tradeoffs of SQLite here")
-            verdicts = [e["payload"]["verdict"] for e in rig.events if e["type"] == "brain.critique.completed" and e["request_id"] == rid]
-            self.assertEqual(verdicts, ["accept"])
-        finally:
-            rig.close()
-
-    def test_fast_path_never_claims_an_action(self):
-        # 2026-12-06: "Project renamed to Raw Audio." with no tool call. The claim never reaches Ian; the job goes
-        # to the tool path. (Routed fast on purpose here: the message has no action words.)
-        def script(body):
-            sys_text = body["messages"][0]["content"]
-            if "STAGE: REASON (fast)" in sys_text:
+            if "STAGE: TURN" in body["messages"][0]["content"]:
                 return "Project renamed to Raw Audio. Anything else?"
             return default_script(body)
 
-        rig = Rig(script, chunk_delay_s=0.002)
+        rig = Rig(script)
         try:
-            rid, out = rig.say("can you sort out the name thing")
+            rid, out = rig.say("rename the project to Raw Audio")
             said = " ".join(m.get("text", "") for m in out if m["type"] == "delta")
-            self.assertNotIn("renamed", said)
-            self.assertEqual(out[-1]["path"], "deliberate")
-            esc = [e["payload"] for e in rig.events if e["type"] == "brain.route.escalated" and e.get("request_id") == rid]
-            self.assertIn("claimed an action", esc[0]["reason"])
+            self.assertNotIn("renamed", said.lower())
+            self.assertIn("I didn't change anything", out[-1]["text"])
+            commit = next(e for e in rig.events if e["type"] == "brain.commit" and e["request_id"] == rid)
+            self.assertIn("claim_nudged", commit["payload"]["flags"])
+            self.assertIn("grounded_fallback", commit["payload"]["flags"])
+            nudges = [r for r in rig.mock.requests if "CHECK: your reply says you did something" in r["messages"][-1]["content"]]
+            self.assertEqual(len(nudges), 1)
         finally:
             rig.close()
 
-    def test_fast_path_escalates(self):
+    def test_a_nudge_can_lead_to_the_honest_answer(self):
         def script(body):
-            sys_text = body["messages"][0]["content"]
-            if "STAGE: REASON (fast)" in sys_text:
-                return '<escalate reason="needs a plan">'
+            if "CHECK: your reply says" in body["messages"][-1]["content"]:
+                return "I haven't renamed it yet: which app is the project in?"
+            if "STAGE: TURN" in body["messages"][0]["content"]:
+                return "Renamed it."
             return default_script(body)
 
-        rig = Rig(script, chunk_delay_s=0.002)
+        rig = Rig(script)
         try:
-            rid, out = rig.say("what's 17 times 23")
-            self.assertIn("escalate", [m.get("stage") for m in out if m["type"] == "status"])
-            self.assertNotIn("<escalate", " ".join(m.get("text", "") for m in out if m["type"] == "delta"))
-            self.assertEqual(out[-1]["path"], "deliberate")
-            self.assertIn("brain.route.escalated", rig.types(rid))
+            rid, out = rig.say("rename the project to Raw Audio")
+            self.assertEqual(out[-1]["text"], "I haven't renamed it yet: which app is the project in?")
         finally:
             rig.close()
 
@@ -238,7 +201,7 @@ class TestPersonaFeedback(unittest.TestCase):
     def test_feedback_becomes_a_checked_versioned_edit(self):
         def script(body):
             sys_text = body["messages"][0]["content"]
-            if "STAGE: REASON (fast)" in sys_text and "permission tiers" in body["messages"][-1]["content"]:
+            if "STAGE: TURN" in sys_text and "permission tiers" in body["messages"][-1]["content"]:
                 return "Noted — I'll keep it to \"go ahead?\" from now on.\n<persona_edit>Ian knows the permission tiers; skip explaining them.</persona_edit>"
             return default_script(body)
 
@@ -268,7 +231,7 @@ class TestPersonaFeedback(unittest.TestCase):
             sys_text = body["messages"][0]["content"]
             if "STAGE: PERSONA_CHECK" in sys_text:
                 return json.dumps({"contradicts": True, "why": "asks for preambles"})
-            if "STAGE: REASON (fast)" in sys_text:
+            if "STAGE: TURN" in sys_text:
                 return "Okay.\n<persona_edit>Always open with an enthusiastic greeting.</persona_edit>"
             return default_script(body)
 
@@ -380,7 +343,7 @@ class TestCharacter(unittest.TestCase):
             self.assertIn(must, system)
         self.assertTrue(version.startswith("base@10+reason_fast@6"))
 
-    def test_repeated_sentence_and_stock_disclaimer_never_reach_ian(self):
+    def test_stock_disclaimer_never_reaches_ian_but_repeats_do(self):
         replies = iter(["Tron is about a programmer pulled into a computer. It came out in 1982.",
                         "Not well. Tron is about a programmer pulled into a computer. "
                         "My responses are based on programming and data, not personality traits. Past that I'd be guessing."])
@@ -388,9 +351,11 @@ class TestCharacter(unittest.TestCase):
         try:
             rig.say("Have you seen Tron?")
             rid, out = rig.say("Do you know the plot?")
-            self.assertEqual(out[-1]["text"], "Not well. Past that I'd be guessing.")
+            # ADR-0027: repeats are no longer dropped (it could drop what Ian asked for again); disclaimers still are
+            self.assertEqual(out[-1]["text"], "Not well. Tron is about a programmer pulled into a computer. "
+                                              "Past that I'd be guessing.")
             shaped = next(e for e in rig.events if e["type"] == "voice.shaping.completed" and e["request_id"] == rid)
-            self.assertIn("no_repeat", shaped["payload"]["rules_applied"])
+            self.assertNotIn("no_repeat", shaped["payload"]["rules_applied"])
             self.assertIn("no_disclaimer", shaped["payload"]["rules_applied"])
         finally:
             rig.close()
@@ -425,12 +390,12 @@ class TestCharacter(unittest.TestCase):
         self.assertEqual(shape("Python. It's better at file work. What's on your mind?", "factual_q").text,
                          "Python. It's better at file work.")
 
-    def test_unsure_route_does_not_wait_for_the_router_model(self):
+    def test_there_is_no_router_model(self):
         rig = Rig()
         try:
             rid, _ = rig.say("You are a Program. A special Program. I am a user")
             route = next(e for e in rig.events if e["type"] == "brain.route.decided" and e["request_id"] == rid)
-            self.assertEqual(route["payload"]["source"], "heuristic")
+            self.assertEqual((route["payload"]["path"], route["payload"]["source"]), ("one", "fixed"))
             self.assertLess(route["payload"]["duration_ms"], 100)
             self.assertFalse(any("STAGE: ROUTE" in r["messages"][0]["content"] for r in rig.mock.requests))
         finally:
@@ -467,11 +432,11 @@ class TestUnits(unittest.TestCase):
         self.assertEqual(got, ["It's in Documents."])
         self.assertEqual(s.feed(" lines.") + s.finish(), ["It has three lines."])
 
-    def test_shape_ceiling_and_structure(self):
+    def test_shape_never_cuts_length(self):
         long = " ".join(f"Sentence number {i} is here." for i in range(40))
         r = shape(long, "chit_chat")
-        self.assertTrue(r.trimmed)
-        self.assertLessEqual(len(r.text.split()), 40)
+        self.assertFalse(r.trimmed, "ADR-0027: no word ceilings")
+        self.assertEqual(r.text, long)
         listy = "Steps:\n- one\n- two\n" + "- more words here\n" * 30
         self.assertFalse(shape(listy, "chit_chat").trimmed, "lists aren't cut mid-structure")
 

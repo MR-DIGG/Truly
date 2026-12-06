@@ -26,37 +26,24 @@ from jason.l2_memory import Context, Memory
 from jason.l4_action import Actions
 from jason.l5_expression.persona import PersonaGate, PersonaStore, core_persona
 from jason.l5_expression.markup import strip_markup
-from jason.l5_expression.shaper import StreamShaper, shape, split_sentences
+from jason.l5_expression.shaper import shape, split_sentences
 from jason.l7_governance import Governance
 
-from .router import FILE_VERBS, Route, route
+from .router import Route, route
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 
-ROUTE_SCHEMA = {"type": "object", "properties": {
-    "request_class": {"type": "string", "enum": ["chit_chat", "factual_q", "follow_up", "task_simple", "task_tool", "task_multi", "ambiguous"]},
-    "path": {"type": "string", "enum": ["fast", "deliberate"]}, "confidence": {"type": "number"}, "reason": {"type": "string"}},
-    "required": ["request_class", "path", "confidence", "reason"]}
-PLAN_SCHEMA = {"type": "object", "properties": {"rationale": {"type": "string"}, "steps": {
-    "type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "properties": {
-        "id": {"type": "string"}, "goal": {"type": "string"}, "done_when": {"type": "string"}},
-        "required": ["id", "goal", "done_when"]}}}, "required": ["rationale", "steps"]}
-CRITIQUE_SCHEMA = {"type": "object", "properties": {
-    "verdict": {"type": "string", "enum": ["accept", "revise"]},
-    "checks": {"type": "array", "items": {"type": "object", "properties": {
-        "name": {"type": "string"}, "pass": {"type": "boolean"}, "note": {"type": "string"}}, "required": ["name", "pass"]}},
-    "revise_notes": {"type": "string"}, "tone": {"type": "string"}}, "required": ["verdict", "checks"]}
 PERSONA_JUDGE_SCHEMA = {"type": "object", "properties": {"contradicts": {"type": "boolean"}, "why": {"type": "string"}},
                         "required": ["contradicts"]}
 
-ESCALATE = re.compile(r'^\s*<escalate(?:\s+reason="([^"]*)")?\s*/?>', re.I)
-
 
 def act_schema(tools: list[str]) -> dict:
-    """The ACT reply shape. Built per step: connected apps come and go (ADR-0018)."""
+    """The TURN reply shape (ADR-0027). Built per request: connected apps come and go (ADR-0018)."""
     return {"type": "object", "properties": {
         "thought": {"type": "string"}, "tool": {"type": "string", "enum": tools + ["done"]},
-        "args": {"type": "object"}, "notes": {"type": "string"}}, "required": ["thought", "tool", "args", "notes"]}
+        "args": {"type": "object"}, "reply": {"type": "string"}}, "required": ["thought", "tool", "args", "reply"]}
+
+
 MAX_TOOLS_PER_STEP = 150  # the per-kind budgets in L4 decide; this is only a backstop
 RESULT_CHARS = 6000        # one tool result as the model sees it
 OLD_RESULT_CHARS = 600     # earlier results are shortened so the context stays small
@@ -273,11 +260,6 @@ class Brain:
         """For the memory keeper: not answering and nothing waiting."""
         return not self.busy and self.queue.empty()
 
-    @staticmethod
-    def _recent_replies(ctx: Context | None, n: int = 6) -> list[str]:
-        """Jason's own recent replies, so the Shaper can drop sentences he'd be repeating (no_repeat)."""
-        return [t["text"] for t in (ctx.working if ctx else []) if t["role"] != "user"][-n:]
-
     # ---------------------------------------------------------------- entry
     def submit(self, percept: Percept) -> None:
         self.queue.put(percept)
@@ -344,15 +326,6 @@ class Brain:
             raise Cancelled()
         return res
 
-    def _router_call(self, text: str) -> str:
-        provider = self.models.provider("router") if self.models else None
-        if provider is None:
-            return ""
-        _, st = self.prompts["route"]
-        res = provider.complete([{"role": "system", "content": st}, {"role": "user", "content": text}],
-                                max_tokens=80, temperature=0.0, json_schema=ROUTE_SCHEMA)
-        return res.text
-
     def _persona_judge(self, system: str, user: str) -> dict | None:
         provider = self.models.provider("brain") if self.models else None
         if provider is None:
@@ -383,39 +356,24 @@ class Brain:
         # ROUTE ∥ RECALL (route is heuristic-first, so it's cheap)
         span = ulid()
         rt0 = time.perf_counter()
-        wait_ms = float(self.gov.policy.get("escalation", {}).get("router_model_ms", 0) or 0)
+        # One mind, one path (ADR-0027): every message goes to the same tool-capable loop. The heuristic only
+        # labels the request for the dashboard and memory; it decides nothing.
         conns = self.actions.connections
         apps = [c["name"] for c in conns.listing()["apps"] if c["state"] == "on"] if conns is not None else []
-        r: Route = route(p, model_call=self._router_call if wait_ms > 0 else None, timeout_s=wait_ms / 1000,
-                         app_names=apps)
-        always = self.gov.policy.get("escalation", {}).get("always_deliberate", [])
-        if r.request_class in always and r.path == "fast":
-            r.path, r.reason = "deliberate", r.reason + "; policy: always deliberate"
+        r: Route = route(p, app_names=apps)
+        r.path, r.reason, r.source = "one", "one path for every message (ADR-0027)", "fixed"
         self._pub(rid, thread, span, root, "brain.route.decided", {
             "request_class": r.request_class, "path": r.path, "confidence": round(r.confidence, 2), "reason": r.reason,
             "duration_ms": round((time.perf_counter() - rt0) * 1000, 1), "source": r.source})
         note = self.memory.apply_instruction(p.text, request_id=rid, thread_id=thread, root=root)  # ADR-0022 §4
         st["memory_note"] = bool(note)
-        ctx = self.memory.recall(p.text, request_id=rid, thread_id=thread, root=root, deliberate=r.path == "deliberate",
-                                 note=note)
+        ctx = self.memory.recall(p.text, request_id=rid, thread_id=thread, root=root, deliberate=True, note=note)
         self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "route", "path": r.path})
 
         final, path = "", r.path
         try:
             self._check(t0)
-            if r.path == "fast":
-                final, escalate = self._fast(p, r, ctx, rid, thread, root, t0, st)
-                if escalate is not None:
-                    self._pub(rid, thread, ulid(), root, "brain.route.escalated", {"from": "fast", "reason": escalate})
-                    if "tool" in escalate.lower():
-                        r.request_class = "task_tool"
-                    self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "escalate",
-                                           "text": "Let me think about that properly."})
-                    st["flags"].append("escalated")
-                    path = "deliberate"
-                    final = self._deliberate(p, r, ctx, rid, thread, root, t0, st)
-            else:
-                final = self._deliberate(p, r, ctx, rid, thread, root, t0, st)
+            final = self._turn(p, r, ctx, rid, thread, root, t0, st)
         except Cancelled:
             self._pub(rid, thread, ulid(), root, "brain.cancelled",
                       {"by": "policy" if self.gov.killed() else "user", "at_stage": "in progress"}, level="warn")
@@ -437,7 +395,8 @@ class Brain:
         if not final.strip():
             final = "I lost my train of thought there — say that again?"
             st["flags"].append("empty_output")
-        salience = 0.6 if r.persona_feedback else 0.4 if path == "deliberate" else 0.1 if r.request_class == "chit_chat" else 0.25
+        salience = (0.6 if r.persona_feedback else 0.4 if st.get("ledger") else 0.1 if r.request_class == "chit_chat"
+                    else 0.25)
         cspan = ulid()
         self._pub(rid, thread, cspan, root, "brain.commit", {
             "response_hash": "sha256:" + hashlib.sha256(final.encode()).hexdigest(), "salience": salience,
@@ -449,7 +408,7 @@ class Brain:
         self.hub.send(thread, {"type": "done", "request_id": rid, "text": final, "path": path,
                                "ms": round((time.perf_counter() - t0) * 1000)})
 
-    # ---------------------------------------------------------------- fast path
+    # ---------------------------------------------------------------- delivery
     def _deliver_start(self, rid, thread, root, request_class, espan):
         self._pub(rid, thread, espan, root, "voice.shaping.started", {"request_class": request_class, "channel": "text_ui",
                                                                        "input_chars": 0})
@@ -479,114 +438,6 @@ class Brain:
             "summary": f"{n} sentence{'s' if n != 1 else ''}; {what}"[:140]}, artifacts=[self.art.put(text, "output")])
         self._pub(rid, thread, espan, root, "voice.delivered", {"channel": "text_ui", "chars": len(text)})
 
-    def _fast(self, p, r, ctx, rid, thread, root, t0, st):
-        span = ulid()
-        self._pub(rid, thread, span, root, "brain.step.started", {"step_id": "s1", "goal": "reply directly"})
-        system, version = self.system("reason_fast")
-        msgs = self.messages(system, ctx, p.text)
-        shaper = StreamShaper(r.request_class, user_uses_emoji=bool(re.search(r"[\U0001F300-\U0001FAFF]", p.text)),
-                              recent=self._recent_replies(ctx))
-        tags = TagFilter(on_capture=lambda kind, opener, body: self._voice_tag(kind, opener, body, rid, thread,
-                                                                               root, span))
-        espan = ulid()
-        head = {"buf": "", "decided": False, "escalate": None, "started": False}
-        # only when Ian asked her to do something, and not for things she does without tools (remembering)
-        guard = bool(FILE_VERBS.search(p.text)) and not st.get("memory_note")
-
-        def send(sent: str) -> None:
-            # The fast path has no tools, so it may never say it did something (2026-12-06: "Project renamed to
-            # Raw Audio" with no tool call). A claim before anything is said hands the job to the tool path; a claim
-            # later on is dropped and the job still goes to the tool path.
-            if head["escalate"] is not None:
-                return
-            if guard and unbacked_claims(sent, []):
-                head["escalate"] = "needs tools: the reply claimed an action"
-                return
-            if not head["started"]:
-                head["started"] = True
-                self._deliver_start(rid, thread, root, r.request_class, espan)
-            self._send_sentence(sent, rid, thread, root, espan, t0, st)
-
-        def on_piece(piece: str) -> None:
-            if not head["decided"]:
-                head["buf"] += piece
-                stripped = head["buf"].lstrip()
-                if not stripped:
-                    return
-                if "<escalate".startswith(stripped[:9].lower()) and len(stripped) < 9:
-                    return  # could still become <escalate
-                m = ESCALATE.match(head["buf"])
-                if stripped.lower().startswith("<escalate"):
-                    if m or ">" in stripped:
-                        head["escalate"] = (m.group(1) if m and m.group(1) else "needs more thought")
-                        head["decided"] = True
-                    return
-                head["decided"] = True
-                piece = head["buf"]
-            if head["escalate"] is not None:
-                return
-            for s in shaper.feed(tags.feed(piece)):
-                send(s)
-
-        res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1", messages=msgs,
-                         version=version, max_tokens=500 if r.request_class != "chit_chat" else 160, temperature=0.6,
-                         on_piece=on_piece)
-        st["tokens"] += res.input_tokens + res.output_tokens
-        if head["escalate"] is not None:
-            self._pub(rid, thread, span, root, "brain.step.completed", {
-                "step_id": "s1", "outcome": "escalate", "duration_ms": res.duration_ms,
-                "summary": f"Escalated: {head['escalate']}"[:140]})
-            if head["started"]:  # some true sentences already went out: close that reply before the real work
-                self._finish_delivery(shaper.plain, shaper.rules, shaper.trimmed, rid, thread, root, espan,
-                                      r.request_class)
-            return "", head["escalate"]
-        if not head["decided"] and head["buf"].lstrip().lower().startswith("<escalate"):
-            m = ESCALATE.match(head["buf"])
-            reason = m.group(1) if m and m.group(1) else "needs more thought"
-            self._pub(rid, thread, span, root, "brain.step.completed", {
-                "step_id": "s1", "outcome": "escalate", "duration_ms": res.duration_ms, "summary": f"Escalated: {reason}"[:140]})
-            return "", reason
-        if not head["decided"]:  # very short reply that never left the head buffer
-            head["decided"] = True
-            for s in shaper.feed(tags.feed(head["buf"])):
-                send(s)
-        for s in shaper.feed(tags.finish()) + shaper.finish():
-            send(s)
-        if head["escalate"] is not None:
-            self._pub(rid, thread, span, root, "brain.step.completed", {
-                "step_id": "s1", "outcome": "escalate", "duration_ms": res.duration_ms,
-                "summary": f"Escalated: {head['escalate']}"[:140]})
-            if head["started"]:
-                self._finish_delivery(shaper.plain, shaper.rules, shaper.trimmed, rid, thread, root, espan,
-                                      r.request_class)
-            return "", head["escalate"]
-        if not head["started"]:
-            head["started"] = True
-            self._deliver_start(rid, thread, root, r.request_class, espan)
-        final = shaper.plain
-        if not final:  # never leave Ian with nothing (e.g. the model wrote only a <persona_edit> tag)
-            retry = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1",
-                               messages=msgs + [{"role": "assistant", "content": res.text},
-                                                {"role": "user", "content": "(You didn't say anything visible. Reply to me now in "
-                                                 "one or two short sentences, in your voice, with no tags.)"}],
-                               version=version, max_tokens=120, temperature=0.6)
-            st["tokens"] += retry.input_tokens + retry.output_tokens
-            for s in shaper.feed(HIDDEN_TAGS.sub("", retry.text)) + shaper.finish():
-                self._send_sentence(s, rid, thread, root, espan, t0, st)
-            final = shaper.plain
-        edits = [e.strip() for e in tags.captured if e.strip()]
-        if not edits and r.persona_feedback:
-            m = PERSONA_TAG.search(res.text)
-            if m:
-                edits = [m.group(1).strip()]
-        self._pub(rid, thread, span, root, "brain.step.completed", {
-            "step_id": "s1", "outcome": "content", "duration_ms": res.duration_ms,
-            "summary": (split_sentences(final)[0] if final else "(no reply)")[:140]})
-        for line in edits[:1]:
-            self._persona_edit(line, rid, thread, root, span)
-        self._finish_delivery(final, shaper.rules, shaper.trimmed, rid, thread, root, espan, r.request_class)
-        return final, None
-
     def _voice_tag(self, kind: str, opener: str, body: str, rid, thread, root, step_span) -> None:
         """<voice scope=…>description</voice> closed in the stream: change the voice now (ADR-0014)."""
         if kind != "voice" or not body:
@@ -610,119 +461,113 @@ class Brain:
                                   f"Proposed 1 line for living persona; checks running")[1],
                          request_id=rid, thread_id=thread, step_id="s1", step_span=step_span)
 
-    # ---------------------------------------------------------------- deliberate path
-    def _deliberate(self, p, r, ctx, rid, thread, root, t0, st) -> str:
-        hard_ms = float(self.gov.bound("hard_request_ms", 600000))
-        max_loops = int(self.gov.bound("max_critique_loops", 2))
-        max_steps = min(4, int(self.gov.bound("max_steps_per_request", 12)))
-
-        # PLAN (a plain tool request is one step: no planning call)
+    # ---------------------------------------------------------------- one path (ADR-0027)
+    def _turn(self, p, r, ctx, rid, thread, root, t0, st) -> str:
+        """Every message: one loop that may use tools and ends with the reply to Ian. Then one honest check in
+        code (ADR-0024/26) instead of a model critique, and delivery without trimming."""
         span = ulid()
-        if r.request_class == "task_tool":
-            ask = re.sub(r"\s+", " ", p.text).strip()
-            steps = [{"id": "s1", "goal": ask if len(ask) <= 100 else ask[:97] + "…", "done_when": "it's done, or I'm blocked"}]
-            self._pub(rid, thread, span, root, "brain.plan.created", {
-                "steps": steps, "model": "-", "prompt_version": "-", "tokens": 0, "rationale": "tool request: one step"})
-            return self._after_plan(p, r, ctx, rid, thread, root, t0, st, steps)
-        self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "plan"})
-        system, version = self.system("plan")
-        res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="plan",
-                         messages=self.messages(system, ctx, p.text), version=version, json_schema=PLAN_SCHEMA,
-                         max_tokens=400, temperature=0.3)
-        st["tokens"] += res.input_tokens + res.output_tokens
-        plan = parse_json(res.text) or {}
-        steps = [s for s in plan.get("steps", []) if isinstance(s, dict) and s.get("goal")][:max_steps]
-        if not steps:
-            steps = [{"id": "s1", "goal": "think it through", "done_when": "answer is clear"}]
-            st["flags"].append("plan_unparsed")
-        for i, s in enumerate(steps):
-            s["id"] = f"s{i + 1}"
-            s.setdefault("done_when", "done")
-        self._pub(rid, thread, span, root, "brain.plan.created", {
-            "steps": steps, "model": res.model, "prompt_version": version, "tokens": res.output_tokens,
-            "rationale": str(plan.get("rationale", ""))[:280]})
-        self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "plan", "steps": [s["goal"] for s in steps]})
-        return self._after_plan(p, r, ctx, rid, thread, root, t0, st, steps)
-
-    def _after_plan(self, p, r, ctx, rid, thread, root, t0, st, steps) -> str:
-        hard_ms = float(self.gov.bound("hard_request_ms", 600000))
-        max_loops = int(self.gov.bound("max_critique_loops", 2))
-        # ACT per step (each step may call tools)
-        notes: list[str] = []
-        plan_txt = "\n".join(f"{s['id']}: {s['goal']}" for s in steps)
-        for s in steps:
+        self._pub(rid, thread, span, root, "brain.step.started", {"step_id": "s1", "goal": "answer Ian"})
+        self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "reason"})
+        system, version = self.system("turn", recent=self._recent_text(), tools=self.actions.catalog_for_prompt(),
+                                      places=self._places())
+        schema = act_schema(self.actions.tool_names())
+        base_msgs = self.messages(system, ctx, p.text)
+        turns: list[dict] = []
+        reply, total_ms, used, failures, nudged, said = "", 0.0, 0, 0, False, []
+        guard = not st.get("memory_note")
+        for i in range(MAX_TOOLS_PER_STEP + 1):
             self._check(t0)
-            if self._busy_ms(t0, rid) > hard_ms:
-                st["flags"].append("truncated_plan")
+            if self._busy_ms(t0, rid) > float(self.gov.bound("hard_request_ms", 600000)):
+                st["flags"].append("time_limit")
                 break
-            span = ulid()
-            self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "reason", "step": s["goal"]})
-            self._pub(rid, thread, span, root, "brain.step.started", {"step_id": s["id"], "goal": s["goal"]})
-            note, ms, used = self._act_step(p, ctx, s, plan_txt, notes, rid, thread, root, span, t0, st)
-            notes.append(f"[{s['id']}] {note}")
-            self._pub(rid, thread, span, root, "brain.step.completed", {
-                "step_id": s["id"], "outcome": "tool" if used else "content", "duration_ms": ms,
-                "summary": (note.splitlines()[0] if note else "(no notes)")[:140]})
-
-        # DRAFT (the record of what the tools really did goes first; it's the only thing she may claim)
-        self._check(t0)
-        if st.get("ledger"):
-            notes.insert(0, "WHAT ACTUALLY HAPPENED (from the tools; the only actions you may say you did):\n"
-                         + record_lines(st["ledger"]))
-        draft, revise_note = self._draft(p, ctx, notes, "", rid, thread, root, st, step_id="draft")
-        # CRITIQUE ↺
-        loop = 0
-        while True:
-            self._check(t0)
-            span = ulid()
-            self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "critique"})
-            system, version = self.system("critique", draft=draft, notes="\n".join(notes) or "(none)")
-            res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id=f"critique-{loop}",
-                             messages=self.messages(system, ctx, p.text), version=version, json_schema=CRITIQUE_SCHEMA,
-                             max_tokens=300, temperature=0.0)
+            for old in turns[:-2]:  # keep the context small: only the latest result in full
+                if old["role"] == "user" and len(old["content"]) > OLD_RESULT_CHARS:
+                    old["content"] = old["content"][:OLD_RESULT_CHARS] + "\n…(shortened)"
+            res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1",
+                             messages=base_msgs + turns, version=version, json_schema=schema,
+                             max_tokens=1200, temperature=0.4)
             st["tokens"] += res.input_tokens + res.output_tokens
-            c = parse_json(res.text) or {"verdict": "accept", "checks": []}
-            checks = [ch for ch in c.get("checks", []) if isinstance(ch, dict)]
-            failed = [ch for ch in checks if ch.get("pass") is False]
-            verdict = c.get("verdict", "accept")
-            if verdict == "revise" and not failed:
-                verdict = "accept"  # L3 §5: a critique with no specific failed check must accept
-            notes_txt = str(c.get("revise_notes", "")).strip()
-            failed_names = ", ".join(str(ch.get("name", "check")) for ch in failed)
-            summary = ("Accepted" if verdict == "accept" else "Revise: " + (notes_txt or failed_names))
-            self._pub(rid, thread, span, root, "brain.critique.completed", {
-                "verdict": verdict, "loop_index": loop, "checks": checks, "revise_notes": notes_txt, "summary": summary[:140]})
-            if verdict == "accept":
+            total_ms += res.duration_ms
+            a = parse_json(res.text) or {}
+            tool = str(a.get("tool", "done"))
+            if tool == "done" or i == MAX_TOOLS_PER_STEP:
+                reply = str(a.get("reply") or a.get("notes") or "").strip()
+                visible = HIDDEN_TAGS.sub("", reply)
+                if not strip_markup(visible).strip() and "empty_retry" not in st["flags"] and i < MAX_TOOLS_PER_STEP:
+                    # never leave Ian with nothing (e.g. only a <persona_edit> tag): keep the tag, ask for words
+                    st["flags"].append("empty_retry")
+                    said.append(reply)
+                    turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                              {"role": "user", "content": "(You didn't say anything visible. Reply to me now in one or "
+                               "two short sentences, in your voice, with no tags.)"}]
+                    continue
+                bad = unbacked_claims(strip_markup(visible), st.get("ledger", []), known=p.text) if guard else []
+                if bad and not nudged and i < MAX_TOOLS_PER_STEP:
+                    # one chance to actually do it (or say it isn't done) before the plain fallback
+                    nudged = True
+                    st["flags"].append("claim_nudged")
+                    turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                              {"role": "user", "content": "CHECK: your reply says you did something no tool result "
+                               "shows (" + " ".join(bad)[:200] + "). Do it now with a tool, or reply saying "
+                               "plainly what you haven't done."}]
+                    continue
+                if i == MAX_TOOLS_PER_STEP and tool != "done":
+                    st["flags"].append("tool_limit")
                 break
-            if loop >= max_loops - 1 or self._busy_ms(t0, rid) > hard_ms:
-                st["flags"].append("critique_exhausted")
-                break
-            loop += 1
-            draft, _ = self._draft(p, ctx, notes, notes_txt or failed_names,
-                                   rid, thread, root, st, step_id=f"revise-{loop}", previous=draft)
+            args = a.get("args") if isinstance(a.get("args"), dict) else {}
+            target = args.get("path") or args.get("folder") or args.get("target") or ""
+            self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "act", "tool": tool,
+                                   "text": f"{tool} {Path(str(target)).name if target else ''}".strip()})
+            rr = self.actions.invoke(tool, args, goal=p.text[:200], request_id=rid, thread_id=thread, step_id="s1",
+                                     step_span=span, cancel=self.cancel)
+            used += 1
+            cap = self.actions.registry().get(tool)
+            st.setdefault("ledger", []).append({
+                "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": rr.ok, "denied": rr.denied,
+                "summary": rr.summary, "error": rr.error, "output": rr.output[:4000]})
+            if rr.ok:
+                self._recent_results.append((time.time(), f"{tool}: {rr.summary}\n{rr.output[:500]}"))
+                self._recent_results = self._recent_results[-20:]
+            elif not rr.denied:
+                failures += 1
+            out = rr.output if len(rr.output) <= RESULT_CHARS else rr.output[:RESULT_CHARS] + "\n…(cut)"
+            turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                      {"role": "user", "content": f"RESULT of {tool}: {'ok' if rr.ok else 'not ok'}\n{out}"}]
+            if failures >= 5:
+                st["flags"].append("tools_kept_failing")
+                turns.append({"role": "user", "content": "Tools keep failing. Stop and reply to Ian now with "
+                              "\"tool\": \"done\": what worked, what didn't and why."})
+        self._pub(rid, thread, span, root, "brain.step.completed", {
+            "step_id": "s1", "outcome": "tool" if used else "content", "duration_ms": total_ms,
+            "summary": (f"{used} tool call{'s' if used != 1 else ''}; " if used else "") + (reply[:100] or "(no reply)")})
 
-        # HONESTY: never send a reply that claims something her tools didn't do (Ian, 2026-12-06).
-        facts_failed = verdict != "accept" and any(ch.get("name") == "facts_supported" for ch in failed)
+        # voice and persona tags in the reply (ADR-0014, ADR-0007), then the honest check
+        tags = TagFilter(on_capture=lambda kind, opener, body: self._voice_tag(kind, opener, body, rid, thread,
+                                                                               root, span))
+        text = "".join(tags.feed(x) for x in said)  # tags from a reply that had no words still count
+        text = (text + tags.feed(reply) + tags.finish()).strip()
         ledger = st.get("ledger", [])
-        if unbacked_claims(draft, ledger, known=p.text) or (facts_failed and ledger):
-            draft = what_happened(ledger)
+        if not text and not ledger:
+            draft, _ = self._draft(p, ctx, [], "", rid, thread, root, st, step_id="draft")
+            text = draft
+        if guard and (unbacked_claims(strip_markup(text), ledger, known=p.text) or (not text and ledger)):
+            text = what_happened(ledger)
             st["flags"].append("grounded_fallback")
-            self._pub(rid, thread, ulid(), root, "brain.draft.created", {
-                "draft_hash": "sha256:" + hashlib.sha256(draft.encode()).hexdigest(), "length_chars": len(draft),
-                "model": "-", "prompt_version": "what-happened@1"}, artifacts=[self.art.put(draft, "draft")])
+        self._pub(rid, thread, ulid(), root, "brain.draft.created", {
+            "draft_hash": "sha256:" + hashlib.sha256(text.encode()).hexdigest(), "length_chars": len(text),
+            "model": "-", "prompt_version": version}, artifacts=[self.art.put(text, "draft")])
 
-        # EXPRESS (deliberate answers are complete before delivery; sentences still go out one by one)
         espan = ulid()
         self._deliver_start(rid, thread, root, r.request_class, espan)
-        shaped = shape(draft, r.request_class if r.request_class != "factual_q" else "task_simple",
-                       recent=self._recent_replies(ctx))
+        shaped = shape(text, r.request_class, user_uses_emoji=bool(re.search(r"[\U0001F300-\U0001FAFF]", p.text)))
         for s in split_sentences(shaped.text):
             self._send_sentence(s, rid, thread, root, espan, t0, st)
-        if shaped.conflict:
-            self._pub(rid, thread, espan, root, "voice.shaping.conflict", {"rule": shaped.conflict,
-                                                                            "reason": "trimming would cut the answer"})
-        self._finish_delivery(shaped.text, shaped.rules_applied, shaped.trimmed, rid, thread, root, espan, r.request_class)
-        return shaped.text
+        plain = strip_markup(shaped.text).strip()   # performance markup is for the voice only (ADR-0014)
+        self._finish_delivery(plain, shaped.rules_applied, shaped.trimmed, rid, thread, root, espan,
+                              r.request_class)
+        for line in [e.strip() for e in tags.captured if e.strip()][:1]:
+            self._persona_edit(line, rid, thread, root, span)
+        return plain
 
     # ---------------------------------------------------------------- ACT (tools)
     def _places(self) -> str:
@@ -735,64 +580,6 @@ class Brain:
         rows.append("- Anywhere else: you must ask first (the tool asks Ian for you). Removing anything always asks.")
         rows.append("- Your own app folder is look only. You have no scratch folder: make things where Ian asks.")
         return "\n".join(rows)
-
-    def _act_step(self, p, ctx, s, plan_txt, notes, rid, thread, root, span, t0, st) -> tuple[str, float, int]:
-        """One plan step as a tool loop (ADR-0011 §1). Returns (notes for the draft, model ms, tools used)."""
-        system, version = self.system("act", recent=self._recent_text(), plan=plan_txt, notes="\n".join(notes) or "(none yet)", step_id=s["id"],
-                                      goal=s["goal"], done_when=s["done_when"], tools=self.actions.catalog_for_prompt(),
-                                      places=self._places())
-        schema = act_schema(self.actions.tool_names())
-        base_msgs = self.messages(system, ctx, p.text)
-        turns: list[dict] = []
-        log: list[str] = []
-        total_ms, used, failures = 0.0, 0, 0
-        for i in range(MAX_TOOLS_PER_STEP + 1):
-            self._check(t0)
-            for old in turns[:-2]:  # keep the context small: only the latest result in full
-                if old["role"] == "user" and len(old["content"]) > OLD_RESULT_CHARS:
-                    old["content"] = old["content"][:OLD_RESULT_CHARS] + "\n…(shortened)"
-            res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id=s["id"],
-                             messages=base_msgs + turns, version=version, json_schema=schema,
-                             max_tokens=900, temperature=0.2)
-            st["tokens"] += res.input_tokens + res.output_tokens
-            total_ms += res.duration_ms
-            a = parse_json(res.text) or {}
-            tool = str(a.get("tool", "done"))
-            if tool == "done" or i == MAX_TOOLS_PER_STEP:
-                note = str(a.get("notes", "")).strip()
-                if i == MAX_TOOLS_PER_STEP and tool != "done":
-                    note += f" (stopped after {MAX_TOOLS_PER_STEP} tool calls)"
-                    st["flags"].append("tool_limit")
-                return ("\n".join(log + [note]).strip() or "(no notes)"), total_ms, used
-            args = a.get("args") if isinstance(a.get("args"), dict) else {}
-            words = {"fs.list": "looking in", "fs.read": "reading", "fs.search": "searching", "fs.info": "checking",
-                     "fs.create_file": "writing", "fs.edit_file": "updating", "fs.recycle": "binning",
-                     "fs.move": "moving", "fs.rename": "renaming", "fs.copy": "copying", "fs.new_folder": "making",
-                     "fs.remove_empty_folder": "tidying", "fs.undo": "undoing", "fs.list_drives": "checking drives",
-                     "pc.open": "opening", "clock.set_reminder": "setting a reminder"}
-            target = args.get("path") or args.get("folder") or args.get("target") or ""
-            self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "act", "tool": tool,
-                                   "text": f"{words.get(tool, tool)} {Path(str(target)).name if target else ''}".strip()})
-            r = self.actions.invoke(tool, args, goal=s["goal"], request_id=rid, thread_id=thread, step_id=s["id"],
-                                    step_span=span, cancel=self.cancel)
-            used += 1
-            cap = self.actions.registry().get(tool)
-            st.setdefault("ledger", []).append({
-                "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": r.ok, "denied": r.denied,
-                "summary": r.summary, "error": r.error, "output": r.output[:4000]})
-            if r.ok:
-                self._recent_results.append((time.time(), f"{tool}: {r.summary}\n{r.output[:500]}"))
-                self._recent_results = self._recent_results[-12:]
-            log.append(f"{tool}({json.dumps(args, ensure_ascii=False)[:160]}) -> "
-                       f"{'ok: ' + r.summary if r.ok else ('DENIED: ' if r.denied else 'FAILED: ') + r.error[:200]}")
-            if not r.ok and not r.denied:
-                failures += 1
-            out = r.output if len(r.output) <= RESULT_CHARS else r.output[:RESULT_CHARS] + "\n…(cut)"
-            turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
-                      {"role": "user", "content": f"RESULT of {tool}: {'ok' if r.ok else 'not ok'}\n{out}"}]
-            if failures >= 5:
-                return "\n".join(log + ["(stopped: tools kept failing)"]), total_ms, used
-        return "\n".join(log), total_ms, used
 
     def _recent_text(self) -> str:
         """Tool results from earlier requests in the last hour, so a path she found isn't guessed again."""

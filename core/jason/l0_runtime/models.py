@@ -257,7 +257,9 @@ class ModelSupervisor:
         if not exe:
             return False
         self.server_exe = (self.root / exe).resolve()
-        for role, port, ngl, ctx in (("brain", 7350, 99, 16384), ("router", 7351, 0, 4096)):
+        # Only the brain loads. The small router model is no longer used (ADR-0027: one path, no router call),
+        # so installed.toml's [models.router] entry is ignored and its RAM stays free.
+        for role, port, ngl, ctx in (("brain", 7350, 99, 16384),):
             m = data.get("models", {}).get(role)
             if not m:
                 continue
@@ -369,7 +371,7 @@ class ModelSupervisor:
 
     def start_all(self) -> dict[str, bool]:
         results = {}
-        # router (CPU) and brain (GPU) load in parallel
+        # every loaded role starts in parallel (only the brain since ADR-0027)
         threads = []
         for role in self.specs:
             t = threading.Thread(target=lambda r=role: results.__setitem__(r, self.start_role(r)), daemon=True)

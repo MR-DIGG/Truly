@@ -55,9 +55,9 @@ def recent_sentences(replies: list[str] | None) -> set[str]:
 
 META = re.compile(r"\b(after|upon|based on)\s+(careful|my|a)\s+(analysis|consideration|review)\b,?\s*", re.I)
 
-# word ceilings per request class (voice-contract §2 table); None = no ceiling
-CEILINGS = {"chit_chat": 40, "follow_up": 60, "factual_q": 110, "task_simple": 90, "task_tool": 200,
-            "task_multi": 220, "ambiguous": 40, "reflect": None}
+# Word ceilings per request class: none since ADR-0027 (Ian, 2026-12-06): cutting her answers could drop what he
+# asked for. Length is the prompt's job ("only include what he needs"), never a cut after the fact.
+CEILINGS: dict[str, int | None] = {}
 
 # A sentence boundary: end punctuation, any closing quotes/brackets (they stay with the sentence), whitespace,
 # then something that starts a sentence; or a paragraph break. The whitespace is kept as the separator, so line
