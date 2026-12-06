@@ -527,6 +527,23 @@ class Brain:
                     st["flags"].append("tool_limit")
                 break
             args = a.get("args") if isinstance(a.get("args"), dict) else {}
+            key = tool + " " + json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
+            done_calls = st.setdefault("done_calls", {})
+            cap0 = self.actions.registry().get(tool)
+            if key in done_calls and getattr(cap0, "effect", "look") == "look":
+                # no going round in circles (Ian, 2026-12-06: the same search 5 times, the same folders 4 times):
+                # a repeated look isn't run again; she's shown what it found the first time
+                st["flags"].append("repeat_blocked")
+                repeats = st["flags"].count("repeat_blocked")
+                if repeats > 5:
+                    break   # the honest what-happened reply below says what she found
+                turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                          {"role": "user", "content": f"RESULT of {tool}: not run, you already did exactly this in "
+                           f"this job. What it showed then:\n{done_calls[key][:1500]}\nDon't repeat it. Use what you "
+                           "found, try something different, or finish with \"done\"."
+                           + (" You keep repeating yourself: finish now with \"done\" and tell Ian what you found."
+                              if repeats >= 3 else "")}]
+                continue
             target = args.get("path") or args.get("folder") or args.get("target") or ""
             self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "act", "tool": tool,
                                    "text": f"{tool} {Path(str(target)).name if target else ''}".strip()})
@@ -534,6 +551,9 @@ class Brain:
                                      step_span=span, cancel=self.cancel)
             used += 1
             cap = self.actions.registry().get(tool)
+            if rr.ok and getattr(cap, "effect", "look") != "look":
+                done_calls.clear()   # something changed: earlier looks may be out of date
+            done_calls[key] = (rr.output if rr.ok else "ERROR: " + (rr.error or "failed"))[:4000]
             st.setdefault("ledger", []).append({
                 "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": rr.ok, "denied": rr.denied,
                 "summary": rr.summary, "error": rr.error, "output": rr.output[:4000]})

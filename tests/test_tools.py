@@ -589,7 +589,7 @@ class TestFindingThings(unittest.TestCase):
         (self.h / "b" / "twin").mkdir(parents=True)
         r = self.rig.inv("fs.list", {"path": str(self.h / "Twin")})
         self.assertIn("more than one", r.error)
-        self.assertIn("Ask Ian", r.error)
+        self.assertIn("ask Ian only if", r.error)
         r = self.rig.inv("fs.list", {"path": str(self.h / "Nothing Like It")})
         self.assertIn("found nothing", r.error)
         self.assertIn(canon(self.h), r.error, "she says where she looked")
@@ -684,6 +684,88 @@ class TestFindingThings(unittest.TestCase):
         rid, out = self.rig.say("open my raw audio project")
         self.assertTrue(any(s.startswith("CHECK: your last tool") for s in seen), seen)
         self.assertIn("Music", out[-1]["text"])
+
+    # ---- Ian's 1.0.35 log, 2026-12-06: "can you locate the manifest studio backups folder"
+    def _ians_folders(self):
+        self.rig.gov.places.set(str(self.h.parent), "look")   # he answered "Always" to looking through Home
+        proj = self.h / "Claude" / "Projects"
+        backups = proj / "Manifest Studio" / "Backups"
+        (backups / "TP-7" / "TP-7 MTP Device" / "library").mkdir(parents=True)
+        (backups / "TP-7" / "TP-7 MTP Device" / "recordings").mkdir()
+        (proj / "Manifest Studio" / "Projects").mkdir()
+        (proj / "Truly" / "connections" / "manifest_studio").mkdir(parents=True)
+        (proj / "Truly" / "connections" / "manifest_studio" / "truly-connection.toml").write_text("x")
+        return backups
+
+    def test_a_folder_said_as_one_name_is_found_as_a_path(self):
+        """She asked for 'manifest_studio_backups'. The real folder is Manifest Studio/Backups; the two parents
+        that only contain part of the name used to tie, so she stopped and asked."""
+        backups = self._ians_folders()
+        r = self.rig.inv("fs.find", {"name": "manifest_studio_backups"})
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(r.summary, f"Found 'manifest_studio_backups': {canon(backups)}")
+        self.assertEqual(r.output.splitlines()[1], canon(backups) + "/  (same name)")
+        self.assertNotIn("connections/manifest_studio/  (", r.output, "a parent is never a match by itself")
+        r = self.rig.inv("fs.list", {"path": str(self.h / "manifest_studio_backups")})
+        self.assertTrue(r.ok, r.error)
+        self.assertIn("TP-7", r.output, "a tool given the made-up name lands in the real folder")
+
+    def test_a_folder_windows_cant_open_is_a_plain_message(self):
+        from unittest import mock
+        backups = self._ians_folders()
+        bad = backups / "TP-7" / "TP-7 MTP Device" / "recordings"
+        real = os.scandir
+
+        def scandir(p):
+            if Path(p) == bad:
+                raise OSError(22, "Invalid argument")
+            return real(p)
+        with mock.patch("jason.l4_action.files.os.scandir", scandir):
+            r = self.rig.inv("fs.list", {"path": str(bad)})
+        self.assertIn("can't be looked in; don't try it again", r.error)
+
+    def test_his_manifest_studio_case_through_the_whole_flow(self):
+        """The whole job, as she did it: find by the made-up name, then answer, with no ask and no browsing."""
+        backups = self._ians_folders()
+
+        def script(body):
+            msgs = body["messages"]
+            if "STAGE: TURN" not in msgs[0]["content"]:
+                return default_script(body)
+            last = msgs[-1]["content"]
+            if last.startswith("RESULT of fs.find"):
+                path = last.splitlines()[2].split("/  (")[0]
+                return json.dumps({"thought": "got it", "tool": "done", "args": {},
+                                   "reply": f"It's here: {path}"})
+            return json.dumps({"thought": "find", "tool": "fs.find", "args": {"name": "manifest_studio_backups"},
+                               "reply": ""})
+        self.rig.mock.script = script
+        rid, out = self.rig.say("can you locate the manifest studio backups folder")
+        self.assertIn(canon(backups), out[-1]["text"])
+        self.assertEqual(self.rig.brain.actions.asks.pending(), [])
+        caps = [e["payload"]["capability"] for e in tool_events(self.rig, "tool.requested")]
+        self.assertEqual(caps, ["fs.find"])
+
+    def test_she_cannot_go_round_in_circles(self):
+        """After his answer she re-ran the same search 5 times and walked the same 4 folders 4 times."""
+        backups = self._ians_folders()
+        seen = []
+
+        def script(body):
+            msgs = body["messages"]
+            if "STAGE: TURN" not in msgs[0]["content"]:
+                return default_script(body)
+            seen.append(msgs[-1]["content"][:80])
+            if sum("not run, you already did exactly this" in m["content"] for m in msgs) >= 3:
+                return json.dumps({"thought": "stop", "tool": "done", "args": {}, "reply": "It's Manifest Studio's "
+                                   "Backups folder; inside is a TP-7 backup."})
+            return json.dumps({"thought": "again", "tool": "fs.list", "args": {"path": str(backups)}, "reply": ""})
+        self.rig.mock.script = script
+        rid, out = self.rig.say("what do you think")
+        lists = [e for e in tool_events(self.rig, "tool.requested") if e["payload"]["capability"] == "fs.list"]
+        self.assertEqual(len(lists), 1, "the same look runs once")
+        self.assertTrue(any("not run, you already did" in s for s in seen))
+        self.assertIn("Backups", out[-1]["text"])
 
     def test_asking_her_to_do_something_goes_to_the_tools(self):
         from jason.l1_perception import Percept

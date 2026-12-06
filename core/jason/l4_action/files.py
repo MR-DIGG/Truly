@@ -137,6 +137,9 @@ def list_folder(args, ctx):
         found = list(os.scandir(p))
     except PermissionError:
         raise ToolError(f"Windows won't let me look in {p}") from None
+    except OSError as exc:   # e.g. [Errno 22] on a device backup folder Windows can't open (Ian's TP-7, 2026-12-06)
+        raise ToolError(f"Windows can't open {p} ({exc.strerror or exc}). It can't be looked in; don't try it "
+                        "again. Use what you found elsewhere.") from None
     rows = []
     for e in found:
         full = canon(e.path)
@@ -214,8 +217,8 @@ def name_tier(want: str, have: str) -> int:
     ws, hs = _squash(Path(want.lower()).stem), _squash(Path(have.lower()).stem)
     if ws and ws == hs:
         return 3
-    if len(w) >= 4 and (w in h or (len(h) >= 4 and h in w and len(h) >= 0.6 * len(w))):
-        return 2
+    if len(w) >= 4 and w in h:
+        return 2        # (a shorter name inside what she asked for never counts: that's how parents matched)
     words = _words(Path(want).stem) or _words(want)
     if len(words) > 1 and all(x in h for x in words):
         return 1
@@ -231,6 +234,9 @@ def find_named(name: str, roots: list[str], gov, *, want_dir: bool | None = None
     target = Path(name.replace("\\", "/").rstrip("/")).name
     if not _squash(target):
         return [], 0, False
+    # "manifest studio backups" may be a path said as one name: Manifest Studio/Backups. So a candidate is also
+    # judged by its name joined with its parent's and grandparent's names (2026-12-06, Ian's log).
+    many_words = len(_words(target)) > 1
     hits: dict[str, int] = {}
     scanned, t0, stopped = 0, time.monotonic(), False
     for root in roots:
@@ -240,9 +246,17 @@ def find_named(name: str, roots: list[str], gov, *, want_dir: bool | None = None
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
                            and not gov.off_limits(canon(os.path.join(dirpath, d)))]
             names = ([] if want_dir is True else filenames) + ([] if want_dir is False else dirnames)
+            above = Path(dirpath).parts[-2:] if many_words else ()
             for fn in names:
                 scanned += 1
                 t = name_tier(target, fn)
+                if many_words and t < 4:
+                    for k in (1, 2):
+                        if len(above) >= k:
+                            joined = "".join(above[-k:]) + fn
+                            if _squash(joined.lower()) == _squash(target.lower()):
+                                t = 4
+                                break
                 if t >= min_tier:
                     full = canon(os.path.join(dirpath, fn))
                     if not gov.off_limits(full) and t > hits.get(full, 0):
@@ -279,6 +293,8 @@ def find(args, ctx):
         summary = f"Found '{args['name']}': {top[0][1]}"
     else:
         summary = f"Found {len(top)} things called '{args['name']}' in {root.name or root}"
+        note += ("\n(Several fit equally. Look inside each one yourself (fs.list) to see which is the one Ian means, "
+                 "then carry on. Only ask Ian if you still can't tell.)")
     out = (f"Looked under {root} for anything named like '{args['name']}' ({plural(scanned, 'item')} checked):\n"
            + ("\n".join(rows) or "nothing found") + note)
     return summary, out, {"matches": matches, "scanned": scanned, "stopped": stopped, "root": str(root)}

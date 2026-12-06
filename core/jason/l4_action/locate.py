@@ -213,7 +213,8 @@ class Locator:
             top = [m for t, m in matches if t == best]
             if len(top) > 1:
                 raise ToolError(f"there's more than one '{name}': " + "; ".join(top[:6])
-                                + ". Ask Ian which one he means (or use the full path if the job makes it clear).")
+                                + ". Look inside each (fs.list) to see which fits the job and use its full path; "
+                                "ask Ian only if you still can't tell.")
             if best < 3 and effect in ("change", "remove", "app"):
                 raise ToolError(f"there's nothing called exactly '{name}'. The closest is {top[0]} "
                                 f"({TIER_WORDS[best]}). If that's the one, use that full path.")
