@@ -219,7 +219,7 @@ class TestDesign(unittest.TestCase):
 # ---------------------------------------------------------------- the live loop with stand-ins
 class LoopRig:
     def __init__(self, said="what time is it", script=None, engine_delay=0.0):
-        self.rig = Rig(script or (lambda b: "It's 10:46 at night. Late enough to stop." if "STAGE: REASON (fast)"
+        self.rig = Rig(script or (lambda b: "It's 10:46 at night. Late enough to stop." if "STAGE: TURN"
                                   in b["messages"][0]["content"] else default_script(b)))
         self.engine = FakeEngine(engine_delay)
         self.rt = FakeRuntime(self.engine, said)
@@ -299,7 +299,7 @@ class TestLiveLoop(unittest.TestCase):
 
     def test_barge_in_stops_him_mid_answer(self):
         long_reply = " ".join(f"Sentence number {i} goes on for a while." for i in range(8))
-        L = LoopRig(script=lambda b: long_reply if "STAGE: REASON (fast)" in b["messages"][0]["content"]
+        L = LoopRig(script=lambda b: long_reply if "STAGE: TURN" in b["messages"][0]["content"]
                     else default_script(b), engine_delay=0.15)
         try:
             L.control(type="settings", mode="open")
@@ -321,7 +321,7 @@ class TestLiveLoop(unittest.TestCase):
     def test_long_answers_are_capped_for_the_ear(self):
         long_reply = " ".join(f"This is sentence {i} with several more words in it." for i in range(14))
         L = LoopRig(said="talk to me for a bit about old science fiction films you know well",
-                    script=lambda b: long_reply if "STAGE: REASON (fast)" in b["messages"][0]["content"]
+                    script=lambda b: long_reply if "STAGE: TURN" in b["messages"][0]["content"]
                     else default_script(b))
         try:
             L.control(type="ptt", down=True)
@@ -376,7 +376,7 @@ class TestRealVoice(unittest.TestCase):
         r = eng.rate / 16000
         q16 = [q[min(len(q) - 1, int(i * r))] for i in range(int(len(q) / r))]
         pcm = array.array("h", [0] * 8000 + [max(-32768, min(32767, int(v * 32767))) for v in q16] + [0] * 16000)
-        rig = Rig(lambda b: "Quarter to eleven. Late." if "STAGE: REASON (fast)" in b["messages"][0]["content"]
+        rig = Rig(lambda b: "Quarter to eleven. Late." if "STAGE: TURN" in b["messages"][0]["content"]
                   else default_script(b))
         out = VoiceOut(self.rt, rig.bus, rig.hub)
         out.start()

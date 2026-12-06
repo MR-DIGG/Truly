@@ -3,6 +3,8 @@
 All notable changes to the Jason design. Newest first.
 
 ## 2026-12-06
+- **One mind, one path (ADR-0027).** Ian: "what other random structures are in place that might fuck something up". Every message now goes through one loop that always has her tools and ends with her reply (`turn.md` v1). Gone: the fast path, router model call (and loading the router model), escalate tag, planner, model critique, length ceilings and the no_repeat backstop (voice-contract §2 change approved by Ian). One honest check in code: one nudge, then the plain what-happened reply. The last hour's tool results are in every turn.
+- **No action claims without tools; find files by name (ADR-0026).** After 1.0.30 said "Project renamed to Raw Audio" from the fast path and then tried to create a folder it should have found. "Do something to it" requests route to tools; fast-path sentences that claim an action hand off to the tool path; app file/folder args are found by name in Ian's places; act v4 sees the last hour's tool results.
 - **No workspace; budgets per kind of work; she waits for Ian (ADR-0025).** Ian: "Fuck the workspace entirely… separate them by task… not just give up when she asks permission."
   - Her own folder is fully look-only; undo sets things aside in `data/undone/`. Base prompt v10.
   - Per job: 60 looks/searches, 40 file changes, 25 removals, 40 app actions, 15 other, 150 in all (`[budgets]`, policy v4). Per-step cap is only a backstop.

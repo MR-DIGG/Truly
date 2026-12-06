@@ -26,7 +26,7 @@ sys.path[:0] = [str(ROOT / "core")]
 
 from jason.l0_runtime import egress  # noqa: E402
 from jason.l0_runtime.models import LlamaCppProvider, ModelResult, ModelSupervisor, RoleSpec, parse_json  # noqa: E402
-from jason.l3_brain import HIDDEN_TAGS, PERSONA_TAG, PLAN_SCHEMA, VOICE_TAG, fill  # noqa: E402
+from jason.l3_brain import HIDDEN_TAGS, PERSONA_TAG, VOICE_TAG, act_schema, fill  # noqa: E402
 from jason.l5_expression.markup import strip_markup  # noqa: E402
 from jason.l5_expression.persona import core_persona  # noqa: E402
 from jason.l5_expression.shaper import is_preamble, is_signoff, norm_sentence, split_sentences  # noqa: E402
@@ -108,35 +108,41 @@ def main() -> int:
     load_s = time.perf_counter() - t0
     p = LlamaCppProvider("brain", PORT, label)
     try:
-        sys_fast = prompt("reason_fast")
+        # ADR-0027: one path. Every reply is the TURN stage's JSON; "reply" is what Ian reads.
+        sys_fast = fill(prompt("turn"), recent="(none)", tools="(no tools in this test)", places="(none)")
+        schema = act_schema([])
+
+        def turn_reply(text: str) -> str:
+            d = parse_json(text) or {}
+            return str(d.get("reply") or "")
         p.complete([{"role": "system", "content": sys_fast}, {"role": "user", "content": "warm up"}], max_tokens=8)
         rows = []
         for q in FAST:
             res = ModelResult()
             for _ in p.stream([{"role": "system", "content": sys_fast}, {"role": "user", "content": q}], res,
-                              max_tokens=200, temperature=0.6):
+                              max_tokens=400, temperature=0.4, json_schema=schema):
                 pass
+            res.text = turn_reply(res.text)
             gen_s = max(1e-3, (res.duration_ms - (res.ttft_ms or 0)) / 1000)
             sents = split_sentences(res.text)
             hit = bool(sents) and (is_preamble(sents[0]) or (len(sents) > 1 and is_signoff(sents[-1])))
             rows.append({"q": q, "ttft": res.ttft_ms or res.duration_ms, "tps": res.output_tokens / gen_s,
                          "words": len(res.text.split()), "hit": hit, "text": res.text.strip().replace("\n", " ")})
             print(f"  {rows[-1]['ttft']:6.0f} ms  {rows[-1]['tps']:5.1f} tok/s  {'RULE ' if hit else '     '}{q}")
-        plan_ok = 0
-        sys_plan = prompt("plan")
+        plan_ok = 0  # "valid plans" now = valid one-path replies (ADR-0027: no planner)
         for q in PLANS:
-            res = p.complete([{"role": "system", "content": sys_plan}, {"role": "user", "content": q}],
-                             max_tokens=400, temperature=0.3, json_schema=PLAN_SCHEMA)
+            res = p.complete([{"role": "system", "content": sys_fast}, {"role": "user", "content": q}],
+                             max_tokens=600, temperature=0.4, json_schema=schema)
             d = parse_json(res.text) or {}
-            ok = isinstance(d.get("steps"), list) and 1 <= len(d["steps"]) <= 4 and all(s.get("goal") for s in d["steps"])
+            ok = d.get("tool") == "done" and bool(str(d.get("reply", "")).strip())
             plan_ok += ok
-            print(f"  plan {'ok ' if ok else 'BAD'} {q}")
+            print(f"  reply {'ok ' if ok else 'BAD'} {q}")
         print("Replaying Ian's first conversation...")
         convo, history, said = [], [], set()
         for q, check in CONVERSATION:
             res = p.complete([{"role": "system", "content": sys_fast}, *history, {"role": "user", "content": q}],
-                             max_tokens=200, temperature=0.6)
-            raw = res.text.strip()
+                             max_tokens=400, temperature=0.4, json_schema=schema)
+            raw = turn_reply(res.text).strip()
             reply = strip_markup(HIDDEN_TAGS.sub("", raw)).strip()
             problems = []
             if STOCK.search(reply):
@@ -182,7 +188,7 @@ def main() -> int:
              f"- Load time: {load_s:.1f} s  ", f"- **Fast path first token: p50 {statistics.median(ttfts):.0f} ms, p95 {p95:.0f} ms** "
              f"(target ≤ {TARGET_TTFT_MS} ms)  ", f"- Generation: median {tps:.1f} tokens/s  ",
              f"- Voice-rule hits before shaping: {hits}/{len(rows)} (the Shaper removes these; fewer is better)  ",
-             f"- Valid plans: {plan_ok}/{len(PLANS)}  ", f"- Character check (Ian's first conversation): {clean}/{len(convo)} turns clean  ",
+             f"- Valid replies: {plan_ok}/{len(PLANS)}  ", f"- Character check (Ian's first conversation): {clean}/{len(convo)} turns clean  ",
              f"- **Verdict: {verdict}**", "", "| First token | tok/s | Rule hit | Prompt | Reply |",
              "|---|---|---|---|---|"]
     for r in rows:
@@ -191,7 +197,7 @@ def main() -> int:
     for c in convo:
         lines.append(f"| {c['q']} | {c['reply'][:160].replace('|', '/')} | {'; '.join(c['problems'])} |")
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"\n{verdict}: first token p95 {p95:.0f} ms, {tps:.1f} tok/s, {plan_ok}/{len(PLANS)} valid plans, "
+    print(f"\n{verdict}: first token p95 {p95:.0f} ms, {tps:.1f} tok/s, {plan_ok}/{len(PLANS)} valid replies, "
           f"character {clean}/{len(convo)}.")
     print(f"Report: {out.relative_to(ROOT)}")
     return 0

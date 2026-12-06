@@ -1,6 +1,6 @@
 # ADR-0003 — Two-speed cognition: fast path and deliberate path, one mind
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0027 (2026-12-06) — one path for every message; the "one mind" part stands.
 - **Date:** 2026-10-19
 - **Deciders:** Ian
 - **Affects:** L3 (router, stage machine), L5 (ceilings per class), `latency-budget.md`.

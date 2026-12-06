@@ -212,7 +212,7 @@ class TestBrainVoiceTag(unittest.TestCase):
     def test_british_accent_request_changes_the_voice_and_hides_the_tag(self):
         reply = ('<voice scope="always">A man in his late thirties, relaxed mid-low voice, London accent, dry and '
                  'unhurried</voice><tone>dry</tone> Right then. Better?')
-        rig = Rig(lambda b: reply if "STAGE: REASON (fast)" in b["messages"][0]["content"] else default_script(b))
+        rig = Rig(lambda b: reply if "STAGE: TURN" in b["messages"][0]["content"] else default_script(b))
         try:
             rt = VoiceRuntime(rig.proj, rig.data)
             rig.brain.voice_ctl = VoiceControl(rt, rig.bus, rig.hub)

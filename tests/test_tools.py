@@ -27,13 +27,15 @@ def act_script(plan):
     def script(body):
         msgs = body["messages"]
         system = msgs[0]["content"]
-        if "STAGE: ACT" in system:
+        if "STAGE: TURN" in system:  # ADR-0027: one loop; the last step carries the reply
             n = sum(1 for m in msgs if m["role"] == "user" and m["content"].startswith("RESULT of"))
             if n < len(plan):
                 tool, args = plan[n]
-                return json.dumps({"thought": f"step {n}", "tool": tool, "args": args, "notes": ""})
-            results = [m["content"].splitlines()[0] for m in msgs if m["content"].startswith("RESULT of")]
-            return json.dumps({"thought": "finished", "tool": "done", "args": {}, "notes": " | ".join(results)})
+                return json.dumps({"thought": f"step {n}", "tool": tool, "args": args, "reply": ""})
+            results = " | ".join(m["content"].splitlines()[0] for m in msgs if m["content"].startswith("RESULT of"))
+            made = "RESULT of fs.create_file: ok" in results
+            return json.dumps({"thought": "finished", "tool": "done", "args": {},
+                               "reply": "Done. " + ("I made notes-summary.md next to it." if made else "Checked.")})
         if "STAGE: DRAFT" in system:
             notes = system.split("WORKING NOTES:", 1)[1]
             return "Done. " + ("I made notes-summary.md next to it." if "fs.create_file" in notes else "Checked.")
@@ -99,7 +101,7 @@ class TestExitCriterion(unittest.TestCase):
             self.assertEqual((rig.home / "notes-summary.md").read_text(encoding="utf-8"), "Two to-dos: film, Sam.\n")
             self.assertIn("notes-summary.md", out[-1]["text"])
             route = next(e for e in rig.events if e["type"] == "brain.route.decided" and e["request_id"] == rid)
-            self.assertEqual((route["payload"]["request_class"], route["payload"]["path"]), ("task_tool", "deliberate"))
+            self.assertEqual((route["payload"]["request_class"], route["payload"]["path"]), ("task_tool", "one"))
             caps = [e["payload"]["capability"] for e in tool_events(rig, "tool.requested")]
             self.assertEqual(caps, ["fs.list", "fs.read", "fs.create_file"])
             for t in ("tool.validated", "tool.permission.query", "policy.decision", "tool.permitted", "tool.audit",
@@ -540,3 +542,49 @@ class TestChannelTools(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFindingThings(unittest.TestCase):
+    """2026-12-06: she guessed paths for "recording data" twice and then tried to make the folder."""
+
+    def setUp(self):
+        self.rig = ToolRig(lambda b: "")
+        self.h = self.rig.home
+
+    def tearDown(self):
+        self.rig.close()
+
+    def test_find_by_name_and_app_args(self):
+        from types import SimpleNamespace
+
+        from jason.connections import resolve_path_args
+        from jason.l4_action.base import ToolError
+        from jason.l4_action.files import find_by_name
+        (self.h / "Music" / "Recording Data").mkdir(parents=True)
+        (self.h / "a" / "Twin").mkdir(parents=True)
+        (self.h / "b" / "twin").mkdir(parents=True)
+        gov = self.rig.gov
+        hit = canon(self.h / "Music" / "Recording Data")
+        self.assertEqual(find_by_name("recording_data", gov), [hit])
+        ctx = SimpleNamespace(gov=gov)
+        args, notes = resolve_path_args({"project": "Raw Audio", "folder": "C:/Users/x/Downloads/recording data"}, ctx)
+        self.assertEqual(args["folder"], hit, "a wrong guess is replaced by the real folder")
+        self.assertEqual(args["project"], "Raw Audio", "args that aren't files are left alone")
+        self.assertIn("found", notes[0])
+        self.assertEqual(resolve_path_args({"folder": "recording data"}, ctx)[0]["folder"], hit, "a bare name too")
+        self.assertEqual(resolve_path_args({"folder": hit}, ctx)[1], [], "a real path is used as it is")
+        with self.assertRaises(ToolError) as e:
+            resolve_path_args({"folder": "Twin"}, ctx)
+        self.assertIn("more than one", str(e.exception))
+        with self.assertRaises(ToolError) as e:
+            resolve_path_args({"folder": "C:/nowhere/Missing Thing"}, ctx)
+        self.assertIn("don't make it", str(e.exception))
+
+    def test_asking_her_to_do_something_goes_to_the_tools(self):
+        from jason.l1_perception import Percept
+        from jason.l3_brain.router import heuristic
+        for t in ["take that newproject you made and rename it to Raw Audio",
+                  "add the recording data folder to that project"]:
+            self.assertEqual(heuristic(Percept("r", "t", "text", "text", t, "now")).request_class, "task_tool", t)
+        for t in ["How are you doing today?", "I love that song"]:
+            self.assertNotEqual(heuristic(Percept("r", "t", "text", "text", t, "now")).request_class, "task_tool", t)
