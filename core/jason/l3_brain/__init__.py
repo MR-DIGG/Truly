@@ -511,6 +511,18 @@ class Brain:
                                "shows (" + " ".join(bad)[:200] + "). Do it now with a tool, or reply saying "
                                "plainly what you haven't done."}]
                     continue
+                led = st.get("ledger", [])
+                last = led[-1] if led else None
+                if (last and not last["ok"] and not last["denied"] and MISSING.search(last.get("error") or "")
+                        and "find_nudged" not in st["flags"] and i < MAX_TOOLS_PER_STEP
+                        and not any(e["tool"] == "fs.find" for e in led)):
+                    # one miss never ends a job (Ian, ADR-0028): look by name everywhere before giving up
+                    st["flags"].append("find_nudged")
+                    turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                              {"role": "user", "content": "CHECK: your last tool couldn't find something. Before "
+                               "giving up, look for it by name with fs.find (it searches all of Home, ignores "
+                               "capitals, spaces, dashes and underscores, and finds close matches), then carry on."}]
+                    continue
                 if i == MAX_TOOLS_PER_STEP and tool != "done":
                     st["flags"].append("tool_limit")
                 break
@@ -526,6 +538,7 @@ class Brain:
                 "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": rr.ok, "denied": rr.denied,
                 "summary": rr.summary, "error": rr.error, "output": rr.output[:4000]})
             if rr.ok:
+                failures = 0   # only failures in a row count (Ian: let her keep trying, ADR-0028)
                 self._recent_results.append((time.time(), f"{tool}: {rr.summary}\n{rr.output[:500]}"))
                 self._recent_results = self._recent_results[-20:]
             elif not rr.denied:
@@ -533,10 +546,11 @@ class Brain:
             out = rr.output if len(rr.output) <= RESULT_CHARS else rr.output[:RESULT_CHARS] + "\n…(cut)"
             turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
                       {"role": "user", "content": f"RESULT of {tool}: {'ok' if rr.ok else 'not ok'}\n{out}"}]
-            if failures >= 5:
+            if failures == 8:
                 st["flags"].append("tools_kept_failing")
-                turns.append({"role": "user", "content": "Tools keep failing. Stop and reply to Ian now with "
-                              "\"tool\": \"done\": what worked, what didn't and why."})
+                turns.append({"role": "user", "content": "8 tools in a row failed. Try a different way (fs.find "
+                              "finds things by name anywhere in Home). If there is truly no other way, reply to Ian "
+                              "with \"tool\": \"done\": what worked, what didn't and why."})
         self._pub(rid, thread, span, root, "brain.step.completed", {
             "step_id": "s1", "outcome": "tool" if used else "content", "duration_ms": total_ms,
             "summary": (f"{used} tool call{'s' if used != 1 else ''}; " if used else "") + (reply[:100] or "(no reply)")})
@@ -631,6 +645,8 @@ _CLAIMS = {
     "open": ((), ("opened", "launched", "started")),
     "remind": (("set a reminder", "set the reminder", "reminder is set", "reminder set"), ()),
 }
+MISSING = re.compile(r"not found|doesn't exist|does not exist|no such|couldn't find|can't find|cannot find|"
+                     r"isn't there|no project|missing", re.I)
 _NEG = re.compile(r"\b(not|never|nothing|no|unable|failed|couldn't|can't|didn't|wasn't|weren't|haven't|hasn't"
                   r"|won't|isn't|aren't|tried)\b|n't\b", re.I)
 _FIRST = re.compile(r"(^\W*|\b(i|i've|i have|i just|i also|i've now|i now)\s+|\b(has|have|was|were|is|are|got)"

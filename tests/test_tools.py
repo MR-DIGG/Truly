@@ -58,6 +58,7 @@ class ToolRig(Rig):
         self.opened: list[str] = []
         a = self.brain.actions
         a.reminders, a.opener, a.root, a.data_dir = self.reminders, self.opened.append, self.proj, self.data
+        a.services["home"] = self.home.parent     # a temp "Home" around the Documents place (not a place itself)
 
     def inv(self, cap, args, rid=None):
         return self.brain.actions.invoke(cap, args, goal="test", request_id=rid or ("r-" + cap), thread_id="main",
@@ -294,7 +295,8 @@ class TestFileBasics(unittest.TestCase):
         r = self.inv("fs.read", {"path": str(h / "bin.dat")})
         self.assertIn("isn't a text file", r.error)
         r = self.inv("fs.read", {"path": str(h / "missing.md")})
-        self.assertIn("doesn't exist", r.error)
+        self.assertIn("found nothing", r.error, "a missing file is searched for everywhere first (ADR-0028)")
+        self.assertIn("Don't make it", r.error)
         r = self.inv("fs.read", {"pth": "x"})
         self.assertIn("missing 'path'", r.error)
 
@@ -554,31 +556,134 @@ class TestFindingThings(unittest.TestCase):
     def tearDown(self):
         self.rig.close()
 
-    def test_find_by_name_and_app_args(self):
-        from types import SimpleNamespace
+    def test_underscores_and_capitals_never_matter(self):
+        """Ian, 2026-12-06: she typed recording_data, looked for that exact name once, and gave up (ADR-0028)."""
+        real = self.h / "Recording Data"
+        real.mkdir()
+        r = self.rig.inv("fs.list", {"path": str(self.h / "recording_data")})
+        self.assertTrue(r.ok, r.error)
+        self.assertIn(canon(real), r.output)
+        self.assertIn("found", r.output.splitlines()[0])
 
-        from jason.connections import resolve_path_args
-        from jason.l4_action.base import ToolError
-        from jason.l4_action.files import find_by_name
-        (self.h / "Music" / "Recording Data").mkdir(parents=True)
+    def test_a_wrong_folder_guess_is_found_by_searching_wider(self):
+        real = self.h / "Music" / "Recording Data"
+        real.mkdir(parents=True)
+        r = self.rig.inv("fs.list", {"path": str(self.h / "Downloads" / "recording_data")})
+        self.assertTrue(r.ok, r.error)
+        self.assertIn(canon(real), r.output)
+        caps = [e["payload"]["capability"] for e in tool_events(self.rig, "tool.requested")]
+        self.assertEqual(sorted(caps), ["fs.find", "fs.list"], "the search is a real, audited tool call")
+
+    def test_outside_her_places_she_asks_once_to_look_through_home(self):
+        home = self.h.parent
+        real = home / "Projects" / "Recording Data"
+        real.mkdir(parents=True)
+        self.rig.ask_answerer("always")
+        r = self.rig.inv("fs.info", {"path": "C:/Users/someone/Downloads/recording data"})
+        self.assertTrue(r.ok, r.error)
+        self.assertIn(canon(real), r.output)
+        self.assertEqual(self.rig.gov.places.level_of(canon(real))[0], "look", "'always' lets her look in Home")
+
+    def test_several_matches_ask_and_none_says_where_she_looked(self):
         (self.h / "a" / "Twin").mkdir(parents=True)
         (self.h / "b" / "twin").mkdir(parents=True)
-        gov = self.rig.gov
-        hit = canon(self.h / "Music" / "Recording Data")
-        self.assertEqual(find_by_name("recording_data", gov), [hit])
-        ctx = SimpleNamespace(gov=gov)
-        args, notes = resolve_path_args({"project": "Raw Audio", "folder": "C:/Users/x/Downloads/recording data"}, ctx)
-        self.assertEqual(args["folder"], hit, "a wrong guess is replaced by the real folder")
-        self.assertEqual(args["project"], "Raw Audio", "args that aren't files are left alone")
-        self.assertIn("found", notes[0])
-        self.assertEqual(resolve_path_args({"folder": "recording data"}, ctx)[0]["folder"], hit, "a bare name too")
-        self.assertEqual(resolve_path_args({"folder": hit}, ctx)[1], [], "a real path is used as it is")
-        with self.assertRaises(ToolError) as e:
-            resolve_path_args({"folder": "Twin"}, ctx)
-        self.assertIn("more than one", str(e.exception))
-        with self.assertRaises(ToolError) as e:
-            resolve_path_args({"folder": "C:/nowhere/Missing Thing"}, ctx)
-        self.assertIn("don't make it", str(e.exception))
+        r = self.rig.inv("fs.list", {"path": str(self.h / "Twin")})
+        self.assertIn("more than one", r.error)
+        self.assertIn("Ask Ian", r.error)
+        r = self.rig.inv("fs.list", {"path": str(self.h / "Nothing Like It")})
+        self.assertIn("found nothing", r.error)
+        self.assertIn(canon(self.h), r.error, "she says where she looked")
+
+    def test_a_close_match_is_used_to_look_but_confirmed_before_a_change(self):
+        (self.h / "Recording Data 2026").mkdir()
+        r = self.rig.inv("fs.list", {"path": str(self.h / "recording_data")})
+        self.assertTrue(r.ok, r.error)
+        self.assertIn("Recording Data 2026", r.output)
+        r = self.rig.inv("fs.rename", {"path": str(self.h / "recording_data"), "new_name": "Old"})
+        self.assertIn("closest is", r.error)
+        self.assertTrue((self.h / "Recording Data 2026").exists(), "nothing changed on a guess")
+
+    def test_new_things_go_in_the_real_folder_and_never_duplicate_it(self):
+        (self.h / "Recording Data").mkdir()
+        r = self.rig.inv("fs.create_file", {"path": str(self.h / "recording_data" / "notes.txt"), "content": "hi"})
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue((self.h / "Recording Data" / "notes.txt").exists())
+        r = self.rig.inv("fs.new_folder", {"path": str(self.h / "recording-data")})
+        self.assertIn("already exists", r.error)
+        self.assertFalse((self.h / "recording-data").exists())
+        (self.h / "Song.wav").write_text("x")
+        r = self.rig.inv("fs.move", {"path": str(self.h / "song.wav"), "to": str(self.h / "RECORDING_DATA")})
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue((self.h / "Recording Data" / "Song.wav").exists())
+
+    def test_connected_app_args_are_found_too(self):
+        from jason.l4_action import Capability
+        from jason.l4_action.locate import Locator
+        real = self.h / "Music" / "Recording Data"
+        real.mkdir(parents=True)
+        a = self.rig.brain.actions
+        loc = Locator(self.rig.gov, a.root, a.services["home"], lambda x: a.invoke(
+            "fs.find", x, goal="t", request_id="r-app", thread_id="main", step_id="s1", step_span="sp"))
+        cap = Capability("storm.add_folder", "make", 1000, "", {"project": ("str", True, ""),
+                                                                 "folder": ("str", True, "")}, source="Storm")
+        args = {"project": "Raw Audio", "folder": "recording_data"}
+        loc.fix_args(cap, args)
+        self.assertEqual(args, {"project": "Raw Audio", "folder": canon(real)})
+        args = {"project": "Raw Audio", "folder": "C:/Users/x/Downloads/recording data"}
+        loc.fix_args(cap, args)
+        self.assertEqual(args["folder"], canon(real), "a wrong guess is replaced by the real folder")
+        args = {"folder": "brand new mix name"}
+        loc.fix_args(cap, args)
+        self.assertEqual(args["folder"], "brand new mix name", "a bare new name with no match is left for the app")
+
+    def test_his_exact_case_through_the_whole_one_path_flow(self):
+        """"add the recording data folder…": she guesses Downloads/recording_data; the tool finds the real one,
+        the job carries on, and the reply only says what happened."""
+        real = self.h / "Music" / "Recording Data"
+        real.mkdir(parents=True)
+        (real / "take1.wav").write_text("x")
+        guess = str(self.h / "Downloads" / "recording_data").replace("\\", "/")
+        self.rig.mock.script = act_script([("fs.list", {"path": guess})])
+        rid, out = self.rig.say("look in my recording data folder")
+        res = [e["payload"] for e in self.rig.events if e["type"] == "brain.step.tool_result"
+               and e["payload"]["request_id"] == rid]
+        self.assertTrue(res and res[0]["ok"], res)
+        done = [e["payload"] for e in self.rig.events if e["type"] == "tool.completed"]
+        self.assertTrue(any("Recording Data" in d["output_summary"] for d in done), done)
+        self.assertEqual(out[-1]["type"], "done")
+
+    def test_one_miss_never_ends_the_job(self):
+        """If a tool says something isn't there and she tries to stop, she's told to look by name first."""
+        (self.h / "Music" / "Raw Audio").mkdir(parents=True)
+        seen = []
+
+        def script(body):
+            msgs = body["messages"]
+            if "STAGE: TURN" not in msgs[0]["content"]:
+                return default_script(body)
+            last = msgs[-1]["content"]
+            seen.append(last[:60])
+            if last.startswith("CHECK: your last tool couldn't find"):
+                return json.dumps({"thought": "look", "tool": "fs.find", "args": {"name": "raw_audio"}, "reply": ""})
+            if last.startswith("RESULT of fs.find"):
+                return json.dumps({"thought": "ok", "tool": "done", "args": {}, "reply": "Found it in Music."})
+            if last.startswith("RESULT of"):
+                return json.dumps({"thought": "gone", "tool": "done", "args": {}, "reply": "It isn't there."})
+            return json.dumps({"thought": "try", "tool": "fs.info", "args": {"path": "Z:/nope/raw_audio"},
+                               "reply": ""})
+        orig = self.rig.brain.actions.invoke
+
+        def info_says_missing(cap, args, **kw):     # an app-style "not found" (no path search can fix it)
+            if cap == "fs.info":
+                from jason.l4_action import ToolResult
+                return ToolResult(False, error="project not found", output="ERROR: project not found")
+            return orig(cap, args, **kw)
+        self.rig.brain.actions.invoke = info_says_missing
+        self.rig.mock.script = script
+        self.rig.ask_answerer("once")
+        rid, out = self.rig.say("open my raw audio project")
+        self.assertTrue(any(s.startswith("CHECK: your last tool") for s in seen), seen)
+        self.assertIn("Music", out[-1]["text"])
 
     def test_asking_her_to_do_something_goes_to_the_tools(self):
         from jason.l1_perception import Percept

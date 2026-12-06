@@ -102,41 +102,6 @@ class Connection:
                 "notices_on": self.notices_on}
 
 
-PATHY_ARG = re.compile(r"(folder|file|path|dir|directory|location|source|target|destination)", re.I)
-
-
-def resolve_path_args(args: dict, ctx) -> tuple[dict, list[str]]:
-    """App args that name a file or folder: if what she gave doesn't exist, find it by name in the places she may
-    look (2026-12-06: she guessed workspace/recording_data and Downloads/recording data; it was elsewhere).
-    One match is used; several or none is an error that lists what's there, so she asks Ian instead of guessing."""
-    from jason.l4_action.files import find_by_name
-    from jason.l7_governance import canon
-    gov = getattr(ctx, "gov", None)
-    if gov is None:
-        return args, []
-    out, notes = dict(args), []
-    for k, v in args.items():
-        if not isinstance(v, str) or not v.strip() or not PATHY_ARG.search(k):
-            continue
-        val = v.strip()
-        looks_like_path = "/" in val or "\\" in val or re.match(r"^[A-Za-z]:", val)
-        if looks_like_path and os.path.exists(os.path.expanduser(val)):
-            continue
-        if not looks_like_path and len(val) > 80:
-            continue
-        hits = find_by_name(val, gov)
-        if len(hits) == 1:
-            out[k] = hits[0]
-            notes.append(f"(found '{Path(val).name}' at {hits[0]})")
-        elif hits:
-            raise ToolError(f"there's more than one '{Path(val).name}': " + "; ".join(hits[:6])
-                            + ". Ask Ian which one he means.")
-        elif looks_like_path:
-            raise ToolError(f"{canon(val)} doesn't exist, and I couldn't find anything called '{Path(val).name}' "
-                            "in the places I may look. Ask Ian where it is; don't make it.")
-    return out, notes
-
-
 class ManifestError(ValueError):
     pass
 
@@ -417,11 +382,8 @@ class Connections:
 
     def _handler(self, cid: str, action: str):
         def run(args, ctx):
-            args, notes = resolve_path_args(args, ctx)
-            out = self.call(cid, action, args, request_id=ctx.request_id)
-            if notes and isinstance(out, tuple) and len(out) == 2:
-                out = (out[0], "\n".join(notes) + "\n" + str(out[1]))
-            return out
+            # file/folder args were already found by name in the L4 pipeline (ADR-0028, l4_action/locate.py)
+            return self.call(cid, action, args, request_id=ctx.request_id)
         return run
 
     def call(self, cid: str, action: str, args: dict, *, request_id: str = "") -> tuple[str, str]:

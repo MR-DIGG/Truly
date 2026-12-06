@@ -23,6 +23,7 @@ from jason.l7_governance import Governance, canon
 from . import basics, files
 from .base import EFFECT_WORDS, Capability, ToolCtx, ToolError, ToolResult  # noqa: F401 — re-exported
 from .journal import Journal
+from .locate import Locator
 
 ASK_ANSWERS = ("once", "always", "deny")
 
@@ -188,7 +189,7 @@ class Actions:
         self.artifacts = artifacts
         self.journal = Journal(self.data_dir / "journal.ndjson")
         self.services = {"reminders": reminders, "opener": opener, "journal": self.journal, "drives": drives,
-                         "connections": connections}
+                         "connections": connections, "home": Path.home()}   # tests point "home" at a temp folder
         self.asks = Asks()
         self.waited_s: dict[str, float] = {}  # request id -> seconds spent waiting for Ian (not her working time)
         self.asker: Callable[[str, dict], None] | None = None   # set by the brain: shows the question to Ian
@@ -283,6 +284,19 @@ class Actions:
         args_text = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
         errors = validate(cap, args) if validate_args else []
         targets, extra = [], None
+        locator = None
+        if not errors and validate_args and cap.name not in INTERNAL:
+            # find what she means before anything is checked or run (ADR-0028): never trust a typed path
+            locator = Locator(self.gov, self.root, self.services.get("home") or Path.home(), lambda a: self.invoke(
+                "fs.find", a, goal=goal, request_id=request_id, thread_id=thread_id, step_id=step_id,
+                step_span=step_span, cancel=cancel))
+            try:
+                locator.fix_args(cap, args)
+            except ToolError as exc:
+                errors.append(str(exc))
+            except (OSError, ValueError) as exc:
+                errors.append(f"bad path: {exc}")
+            args_text = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
         if not errors and validate_args:
             try:
                 targets, extra = targets_of(cap, args, self.root, self.services)
@@ -398,7 +412,7 @@ class Actions:
             cls, msg = box["err"]
             pub("tool.failed", {"tool_request_id": tid, "error_class": cls, "message": msg[:300], "retryable": False}, "warn")
             return done(ToolResult(False, error=msg, output=f"ERROR: {msg}", summary=f"{cap.name}: {msg}"[:140]))
-        summary, output = box["out"]
+        summary, output, *rest = box["out"]
         arts = [self.artifacts.put(output, "tool_output")] if self.artifacts is not None and len(output) > 2000 else []
         pub("tool.completed", {"tool_request_id": tid, "ok": True, "duration_ms": ms, "output_summary": summary[:300],
                                "artifacts": [a["hash"] for a in arts], "usage": {"duration_ms": ms},
@@ -406,7 +420,9 @@ class Actions:
         if cap.name == "fs.undo" and isinstance(extra, dict):
             pub("fs.change.undone", {"change_id": extra["id"], "actor": "ian" if request_id.startswith("ian-") else "truly",
                                      "summary": summary[:140]})
-        return done(ToolResult(True, output=output or summary, summary=summary))
+        found = "\n".join(locator.notes) + "\n" if locator is not None and locator.notes else ""
+        return done(ToolResult(True, output=found + (output or summary), summary=summary,
+                               data=rest[0] if rest else None))
 
     def _remember(self, offer: dict, pub) -> None:
         """Ian answered "always": the place, app or action is remembered (and shown in the dashboard)."""
