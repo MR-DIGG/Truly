@@ -664,7 +664,7 @@ class Brain:
         """L4 needs a yes/no: show it in the chat and on the dashboard (permissions-model.md §4)."""
         thread = info.get("thread_id") or "main"
         self.hub.send(thread, {"type": "ask", "request_id": info.get("request_id"), "tool_request_id": tid,
-                               "prompt": info["prompt"], "options": info["options"],
+                               "prompt": info["prompt"], "spoken": info.get("spoken", ""), "options": info["options"],
                                "always_words": info.get("always_words", "")})
         self.hub.send(thread, {"type": "status", "request_id": info.get("request_id"), "stage": "waiting",
                                "text": "waiting for you"})
