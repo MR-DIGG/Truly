@@ -148,7 +148,7 @@ class TrayTests(unittest.TestCase):
         labels = [i[1] for i in items]
         self.assertEqual(labels[0], "Open Truly")
         self.assertEqual(labels[-1], "Exit Truly")
-        self.assertIn("Live listening (mic on)", labels)
+        self.assertIn("Listen for \"Truly\" (mic on)", labels)
         self.assertIn("Write out the last 10 minutes", labels)
         off = {i[1]: i[2] for i in truly_tray.menu_items(False, True, True, True, 10) if i}
         self.assertTrue(off["Write out the last 10 minutes"] & truly_tray.MF_GRAYED, "nothing kept while the mic is off")

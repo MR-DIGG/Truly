@@ -101,6 +101,8 @@ export class Voice {
       case "dropped": s.hearing = false; s.partial = ""; s.note = m.reason === "not addressed to Truly" ? `Ignored (no "Truly"): “${m.text}”` : m.reason; break;
       case "say": this.pendingSay.push({ rid: m.request_id, text: m.text }); break;
       case "stop": this.stopPlayback(false); break;
+      case "heard": s.note = "Heard \"Truly\". Listening…"; break;
+      case "hushed": s.hearing = false; s.partial = ""; s.note = "Gone quiet."; break;
     }
     this.onChange();
   }

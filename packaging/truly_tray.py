@@ -93,7 +93,7 @@ def menu_items(listening: bool, keep_audio: bool, start_in_tray: bool, available
     return [
         (1, "Open Truly", MF_DEFAULT),
         None,
-        (2, "Live listening (mic on)" if listening else "Live listening", (MF_CHECKED if listening else 0)
+        (2, "Listen for \"Truly\" (mic on)" if listening else "Listen for \"Truly\"", (MF_CHECKED if listening else 0)
          | (0 if available else MF_GRAYED)),
         (3, f"Write out the last {mins} minutes", 0 if (listening and keep_audio) else MF_GRAYED),
         (4, f"Keep the last {mins} minutes of sound", (MF_CHECKED if keep_audio else 0) | (0 if available else MF_GRAYED)),

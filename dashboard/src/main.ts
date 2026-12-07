@@ -461,9 +461,13 @@ function buildVoiceBar(): HTMLElement {
     h("option", { value: "voice" }, "Speak replies to voice"), h("option", { value: "all" }, "Speak every reply"),
     h("option", { value: "off" }, "Silent"));
   const hush = h("button", { type: "button", class: "quiet", hidden: true, onclick: () => voice.stopPlayback() }, "Stop talking");
-  const live = h("span", { class: "v-live", "aria-live": "polite" });
-  Object.assign(vel, { talk, mode, speak, hush, live });
-  vbar = h("div", { class: "vbar" }, talk, mode, speak, hush, live);
+  // ADR-0031: the same switch as live listening in the tray and sidebar — the PC's mic, answering to "Truly"
+  const wake = h("button", { type: "button", class: "quiet wake-btn", "aria-pressed": "false",
+    title: "Truly listens on this PC's microphone, even with this window closed, and answers when you say \"Truly\". Say \"Truly\" while she's talking to stop her.",
+    onclick: () => postLive("/v1/live", { on: !(live?.on) }) }, "Listen for \"Truly\"");
+  const liveText = h("span", { class: "v-live", "aria-live": "polite" });
+  Object.assign(vel, { talk, mode, speak, hush, wake, live: liveText });
+  vbar = h("div", { class: "vbar" }, talk, mode, wake, speak, hush, liveText);
   return vbar;
 }
 
@@ -481,6 +485,12 @@ function updateVoiceBar(): void {
   vel.mode.setAttribute("aria-pressed", String(s.mode === "open"));
   if ((vel.speak as HTMLSelectElement).value !== s.speak) (vel.speak as HTMLSelectElement).value = s.speak;
   vel.hush.hidden = !s.speaking;
+  const wakeOn = !!live?.on;
+  vel.wake.classList.toggle("on", wakeOn);
+  vel.wake.setAttribute("aria-pressed", String(wakeOn));
+  (vel.wake as HTMLButtonElement).hidden = !live || live.state === "unavailable";
+  const wl = wakeOn ? (live?.state === "starting" ? "Mic starting…" : "Listening for \"Truly\"") : "Listen for \"Truly\"";
+  if (vel.wake.textContent !== wl) vel.wake.textContent = wl;
   const text = !ready ? (s.server === "loading" ? "Voice is loading…" : s.server === "unreachable" ? "" : s.reason || "Voice isn't available.")
     : s.micError || (s.partial ? `“${s.partial}”` : s.caption ? `Truly: ${s.caption}` : s.note);
   if (vel.live.textContent !== text) vel.live.textContent = text;
@@ -1138,6 +1148,7 @@ function renderLive(): void {
     L ? Math.min(Math.floor((L.buffer_s ?? 0) / 60), mins) : -1]);
   if (sig === liveSig) return;
   liveSig = sig;
+  updateVoiceBar();
   if (!L || L.state === "unavailable") {
     box.replaceChildren(h("p", { class: "live-off-note" }, L?.reason ? `Live listening needs her voice (${L.reason}).` : ""));
     return;
@@ -1150,8 +1161,8 @@ function renderLive(): void {
         : "Let Truly listen on this PC's microphone in the background, and answer when you say her name.",
       onclick: () => postLive("/v1/live", { on: !on }) },
       h("span", { class: "live-dot", "aria-hidden": "true" }),
-      on ? (L.state === "starting" ? "Mic starting…" : "Mic on: listening") : "Live listening off"),
-    on ? h("span", { class: "live-hint" }, "Say \"Truly\" and then your question.") : null,
+      on ? (L.state === "starting" ? "Mic starting…" : "Listening for \"Truly\"") : "Listen for \"Truly\": off"),
+    on ? h("span", { class: "live-hint" }, "Say \"Truly\" and then your question. Say \"Truly\" while she's talking to stop her.") : null,
     L.state === "error" && L.reason ? h("span", { class: "live-hint warn" }, `The mic stopped: ${L.reason}`) : null,
     on && L.keep_audio ? h("button", { type: "button", class: "live-link", disabled: !!(L.transcribing || liveBusy),
       onclick: () => postLive("/v1/live/transcribe", {}, "transcribe") },
