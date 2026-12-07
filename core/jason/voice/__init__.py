@@ -64,6 +64,7 @@ class VoiceModels:
     kokoro: Path | None = None
     pocket: Path | None = None
     supertonic: Path | None = None
+    kws: Path | None = None                       # the "Truly" keyword spotter (ADR-0031); optional
     qwen: dict = field(default_factory=dict)     # {"dir", "python", "model"} when installer stage 4 ran
     missing: list[str] = field(default_factory=list)
 
@@ -89,6 +90,7 @@ class VoiceModels:
         m.kokoro = dir_of("tts", "kokoro")
         m.pocket = dir_of("tts", "pocket")
         m.supertonic = dir_of("tts", "supertonic")
+        m.kws = dir_of("kws")
         q = data.get("tts", {}).get("qwen", {}) if isinstance(data.get("tts"), dict) else {}
         if q.get("dir") and (root / q["dir"]).is_dir() and q.get("python") and (root / q["python"]).exists():
             m.qwen = {"dir": root / q["dir"], "python": root / q["python"], "model": q.get("model", "")}
@@ -288,6 +290,54 @@ class Vad:
         self.vad.reset()
 
 
+WAKE_TOKENS = "▁T RU LY"          # "TRULY" in the spotter's own word pieces (its bpe.model, checked 2026-12-07)
+KWS_FILES = ("tokens.txt", "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+             "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx")
+
+
+class WakeSpotter:
+    """ADR-0031: a small keyword spotter (sherpa-onnx's 3.3M-parameter zipformer) that listens for one word,
+    "Truly". It costs a few percent of one CPU core, so it can run all day; the full speech recognizer only starts
+    once it hears her name. One shared model, one stream per listener."""
+
+    def __init__(self, sherpa, kws_dir: Path, keywords_file: Path, threshold: float = 0.3, score: float = 1.0):
+        d = Path(kws_dir)
+        _need(*(d / f for f in KWS_FILES))
+        keywords_file = Path(keywords_file)
+        keywords_file.parent.mkdir(parents=True, exist_ok=True)
+        keywords_file.write_text(f"{WAKE_TOKENS} @TRULY\n", encoding="utf-8")
+        self.kws = sherpa.KeywordSpotter(tokens=str(d / KWS_FILES[0]), encoder=str(d / KWS_FILES[1]),
+                                         decoder=str(d / KWS_FILES[2]), joiner=str(d / KWS_FILES[3]),
+                                         keywords_file=str(keywords_file), num_threads=1,
+                                         keywords_score=score, keywords_threshold=threshold)
+        self._lock = threading.Lock()
+
+    def stream(self) -> "WakeStream":
+        return WakeStream(self)
+
+
+class WakeStream:
+    def __init__(self, w: WakeSpotter):
+        self.w = w
+        self.s = w.kws.create_stream()
+
+    def feed(self, samples: list[float]) -> bool:
+        """Feed 16 kHz audio; True the moment "Truly" is heard (the stream starts afresh after a hit)."""
+        hit = False
+        with self.w._lock:
+            self.s.accept_waveform(STT_RATE, samples)
+            while self.w.kws.is_ready(self.s):
+                self.w.kws.decode_stream(self.s)
+                if self.w.kws.get_result(self.s):
+                    hit = True
+                    self.w.kws.reset_stream(self.s)
+        return hit
+
+    def reset(self) -> None:
+        with self.w._lock:
+            self.s = self.w.kws.create_stream()
+
+
 class Recognizer:
     """Nemotron Speech Streaming EN 0.6B (160 ms chunks). One shared model, one stream per turn."""
 
@@ -393,6 +443,7 @@ class VoiceRuntime:
         self.sherpa = None
         self.models = VoiceModels.find(self.root)
         self.recognizer: Recognizer | None = None
+        self.wake: WakeSpotter | None = None               # None: not installed, so the name is found in the transcript
         self.supertonic: SupertonicEngine | None = None
         self.qwen = None                                   # QwenEngine when the GPU worker is up
         self.qwen_state, self.qwen_reason = ("not installed", "") if not self.models.qwen else ("loading", "")
@@ -423,6 +474,11 @@ class VoiceRuntime:
                                        + "). Run install-jason.cmd to install Truly's voice.")
             self.sherpa = load_sherpa(self.root)
             self.recognizer = Recognizer(self.sherpa, self.models.stt, self.threads)
+            if self.models.kws is not None:
+                try:
+                    self.wake = WakeSpotter(self.sherpa, self.models.kws, self.data_dir / "voice" / "wake-words.txt")
+                except VoiceUnavailable:
+                    self.wake = None
             if self.models.supertonic is not None:
                 try:
                     self.supertonic = SupertonicEngine(self.sherpa, self.models.supertonic, self.threads)
@@ -460,6 +516,10 @@ class VoiceRuntime:
 
     def new_vad(self) -> Vad:
         return Vad(self.sherpa, self.models.vad)
+
+    def new_wake(self) -> "WakeStream | None":
+        """A listener for her name, or None when the spotter isn't installed (ADR-0031)."""
+        return self.wake.stream() if self.wake is not None else None
 
     # ------------------------------------------------------------ voices
     def kokoro(self, mix) -> KokoroEngine:
@@ -531,7 +591,8 @@ class VoiceRuntime:
         from jason.voice.profile import load_baseline
         out = {"state": self.state, "reason": self.reason, "threads": self.threads,
                "gpu": {"state": self.qwen_state, "reason": self.qwen_reason},
-               "supertonic": self.supertonic is not None, "pocket_available": self.models.pocket is not None}
+               "supertonic": self.supertonic is not None, "pocket_available": self.models.pocket is not None,
+               "wake_spotter": self.wake is not None}
         base = load_baseline(self.root)
         out.update({"home": base["description"], "locked": base["locked"], "chosen": base["chosen"],
                     "session": self.layers.session, "living": self.store.current})

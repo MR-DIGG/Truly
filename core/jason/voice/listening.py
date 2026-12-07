@@ -108,8 +108,8 @@ class NativeLink:
         if m.get("type") == "stop":
             self._flush()
             self.speaker.stop()
-        elif m.get("type") == "wake":
-            self.play_q.put(("chime", chime(), 24000))
+        elif m.get("type") == "heard" or (m.get("type") == "wake" and m.get("chime", True)):
+            self.play_q.put(("chime", chime(), 24000))        # "I heard my name" (ADR-0031)
         self.on_message(m)
 
     def send_bytes(self, data: bytes) -> None:
