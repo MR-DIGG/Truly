@@ -2,6 +2,9 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-07
+- **Truly can start programs, asking Ian first (ADR-0031).** Ian: "can truly not open exes?" New `pc.run`: a `.exe`, a shortcut to one, or his words for one. Each new program asks Ian; "Always" remembers that exact file and asks again if it changes. Scripts, installers and her own folder's programs stay off. `pc.open` points her at `pc.run` for programs.
+
 ## 2026-12-06
 - **Fixes from Ian's first 1.0.38 log.** A file date Windows can't show no longer breaks a folder listing (`[Errno 22]` on a TP-7 backup); chatty words ("hey truly", "whats", "need") are never name words; the goal check runs only when Ian's message names a file or folder.
 - **Finding things from Ian's own words (ADR-0030).** Ian: "take any string of words and find the files even if they are out of order spelled wrong". Tools take his words; `findwords` scores every real path on covering all of them (any order, typos, joined/split, spread over parent folders; parents never win by part); clear-winner rule; a background map of names (`data/namemap.sqlite`); a goal check before she stops; no repeated looks. 310 messy requests on a made-up PC: 310 right. `turn.md` v3.

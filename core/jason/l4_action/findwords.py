@@ -31,6 +31,7 @@ FILLER = {
     "go", "goto", "put", "add", "move", "copy", "rename", "use", "using", "just", "like", "kind", "sort", "about",
     "folder", "folders", "directory", "directories", "dir", "file", "files",
     # everyday talk around the words that matter (Ian's log, 2026-12-06: "hey truly…", "whats in there")
+    "program", "programs", "app", "application", "launch", "start", "run",
     "hey", "hi", "hello", "truly", "ok", "okay", "well", "so", "now", "then", "also", "too", "cause", "because",
     "want", "wanna", "need", "needs", "like", "love", "babe", "mate", "thanks", "thank", "whats", "where's", "wheres",
     "how", "why", "when", "who", "if", "but", "not", "no", "yes", "yeah", "every", "each", "piece", "pieces", "them",
@@ -48,6 +49,7 @@ TYPE_EXTS = {
     "picture": {"jpg", "jpeg", "png", "heic", "webp", "gif"}, "image": {"jpg", "jpeg", "png", "gif", "webp", "heic"},
     "zip": {"zip", "7z", "rar"}, "mp3": {"mp3"}, "wav": {"wav"}, "png": {"png"}, "jpg": {"jpg", "jpeg"},
     "mp4": {"mp4"}, "txt": {"txt"}, "docx": {"docx"}, "csv": {"csv"}, "exe": {"exe"},
+    "program": {"exe", "lnk"}, "programs": {"exe", "lnk"}, "app": {"exe", "lnk"}, "application": {"exe", "lnk"},
 }
 SEG_WEIGHT = (1.0, 0.85, 0.72, 0.6, 0.5)   # the item itself, its folder, the one above, …
 MAX_SEGS = len(SEG_WEIGHT)

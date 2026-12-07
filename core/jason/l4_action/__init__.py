@@ -20,7 +20,7 @@ from jason.l0_runtime.bus import EventBus
 from jason.l0_runtime.ids import ulid
 from jason.l7_governance import Governance, canon
 
-from . import basics, files
+from . import basics, files, programs
 from .base import EFFECT_WORDS, Capability, ToolCtx, ToolError, ToolResult  # noqa: F401 — re-exported
 from .journal import Journal
 from .locate import Locator
@@ -40,7 +40,8 @@ INTERNAL_CAPS = [
                                   "Ian can lock it (ADR-0014)."),
 ]
 INTERNAL = {c.name for c in INTERNAL_CAPS}
-BUILT_IN: dict[str, Capability] = {c.name: c for c in files.capabilities() + basics.capabilities() + INTERNAL_CAPS}
+BUILT_IN: dict[str, Capability] = {c.name: c for c in files.capabilities() + basics.capabilities()
+                                   + programs.capabilities() + INTERNAL_CAPS}
 # Kept for callers that want the built-in catalog; connected apps are added per call by Actions.registry().
 REGISTRY = BUILT_IN
 
@@ -93,7 +94,9 @@ def scope_text(targets: list[tuple]) -> str:
 
 def ask_prompt(cap: Capability, targets: list[tuple], d, goal: str) -> str:
     """Template, not a model call (L4 §9): what, where, why I'm asking, whether it's undoable — in Truly's voice."""
-    named = {key: (Path(v).name or v) if kind == "path" else v for kind, v, _e, key in targets}
+    named = {key: (Path(v).name or v) if kind == "path" else
+             f"{Path(v.partition('|')[0]).stem} ({v.partition('|')[0]})" if kind == "program" else v
+             for kind, v, _e, key in targets}
     named.update({key + "_dir": Path(v).parent.as_posix() for kind, v, _e, key in targets if kind == "path"})
     try:
         what = (cap.ask_words or f"use {cap.name}").format(**named)
@@ -173,7 +176,7 @@ BUDGET_WORDS = {"looking": "looks and searches", "changing": "file changes", "re
 
 
 def budget_kind(cap: Capability) -> str:
-    if cap.source != "built in" or cap.name == "pc.open":
+    if cap.source != "built in" or cap.name in ("pc.open", "pc.run"):
         return "apps"
     if cap.name.startswith(("clock.", "listen.")):
         return "other"
@@ -445,6 +448,9 @@ class Actions:
         elif offer["kind"] == "app":
             self.gov.places.allow_app(offer["app"])
             place, level = "app:" + offer["app"], "open"
+        elif offer["kind"] == "program":
+            self.gov.places.allow_program(offer["path"], offer["sha256"])
+            place, level = "program:" + offer["path"], "start"
         else:
             cid, _, action = offer["action"].partition(".")
             self.services["connections"].set_rule(cid, action, "always", actor="ian")
@@ -462,6 +468,8 @@ class Actions:
                            f"{Path(d.offer['path']).name or d.offer['path']} from now on"
         elif d.offer and d.offer["kind"] == "app":
             always_words = f"Yes, and let her open {d.offer['app']} any time"
+        elif d.offer and d.offer["kind"] == "program":
+            always_words = f"Yes, and let her start {Path(d.offer['path']).stem} any time (she asks again if it changes)"
         elif d.offer:
             always_words = "Yes, and don't ask again for this"
         info = {"prompt": prompt, "capability": cap.name, "scope": scope_text(targets), "effect": cap.effect,

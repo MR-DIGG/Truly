@@ -41,6 +41,7 @@ LOCATE: dict[str, list[tuple[str, str, bool | None]]] = {
     "fs.create_file": [("path", "new", False)],
     "fs.new_folder": [("path", "new", True)],
     "pc.open": [("target", "exists_if_path", None)],
+    "pc.run": [("program", "program", False)],
 }
 PATHY_ARG = re.compile(r"(folder|file|path|dir|directory|location|source|target|destination)", re.I)
 
@@ -59,6 +60,14 @@ def _ancestor(p: Path) -> tuple[Path, list[str]]:
         missing.insert(0, cur.name)
         cur = cur.parent
     return cur, missing
+
+
+class Ambiguous(ToolError):
+    """Several real things fit her words about equally."""
+
+    def __init__(self, msg: str, paths: list[str]):
+        super().__init__(msg)
+        self.paths = paths
 
 
 class Locator:
@@ -86,7 +95,9 @@ class Locator:
                 continue                       # Home, Documents, a drive…: the gate answers those as they are
             if mode == "exists_if_path" and not _looks_like_path(v):
                 continue                       # pc.open "notepad"
-            if mode == "app":
+            if mode == "program":
+                new = self._program(v)
+            elif mode == "app":
                 new = self._app_arg(v, cap.effect)
             elif mode == "dest":
                 new = self._dest(v)
@@ -98,6 +109,27 @@ class Locator:
                 args[key] = new
 
     # ----------------------------------------------------------------- modes
+    def _program(self, v: str) -> str:
+        """A program from a path or Ian's words; a shortcut and the program it starts count as one match."""
+        if _looks_like_path(v) and os.path.exists(canon(v, self.root)):
+            return v
+        try:
+            return self.locate(v if _looks_like_path(v) else v + " program", want_dir=False, effect="look")
+        except Ambiguous as amb:
+            from .programs import program_of
+            real = []
+            for p in amb.paths:
+                try:
+                    exe = program_of(p, self.root)
+                except ToolError:
+                    continue
+                if exe not in real:
+                    real.append(exe)
+            if len(real) == 1:
+                self.notes.append(f"(found the program '{v}' at {real[0]})")
+                return real[0]
+            raise
+
     def _app_arg(self, v: str, effect: str) -> str:
         p = canon(v, self.root) if _looks_like_path(v) else None
         if p and os.path.exists(p):
@@ -229,9 +261,9 @@ class Locator:
                 self.notes.append(f"(found '{words}' at {best[0]})")
                 return best[0]
             if kind == "choose":
-                raise ToolError(f"several things fit '{words}' about equally: " + "; ".join(best[:5])
+                raise Ambiguous(f"several things fit '{words}' about equally: " + "; ".join(best[:5])
                                 + ". Look inside them if that settles which one Ian means; otherwise ask him, "
-                                "naming them.")
+                                "naming them.", best[:5])
             closest += ranked[:2]
         where = ", ".join(looked) or "nowhere"
         no = f" I couldn't look in {', '.join(denied)}." if denied else ""

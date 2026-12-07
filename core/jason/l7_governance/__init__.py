@@ -117,17 +117,20 @@ class Places:
         self.default_apps = [a.lower() for a in defaults.get("apps", [])]
         self.mine: list[dict] = []
         self.apps: list[str] = []
+        self.programs: list[dict] = []   # programs Ian said she may start any time: {path, sha256} (ADR-0031)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
             self.mine = [p for p in data.get("places", []) if p.get("level") in LEVELS and p.get("path")]
             self.apps = [str(a).lower() for a in data.get("apps", [])]
+            self.programs = [p for p in data.get("programs", []) if isinstance(p, dict) and p.get("path")]
         except (OSError, ValueError, AttributeError):
-            self.mine, self.apps = [], []
+            self.mine, self.apps, self.programs = [], [], []
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"places": self.mine, "apps": self.apps}, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps({"places": self.mine, "apps": self.apps, "programs": self.programs}, indent=1),
+                       encoding="utf-8")
         tmp.replace(self.path)
 
     def listing(self) -> list[dict]:
@@ -158,6 +161,17 @@ class Places:
                 self.mine.append(entry)
             self._save()
         return entry
+
+    def program_allowed(self, path: str, sha256: str) -> bool:
+        """Ian said Always to this exact program file (same path, same contents)."""
+        return any(_norm(p["path"]) == _norm(path) and p.get("sha256") == sha256 for p in self.programs)
+
+    def allow_program(self, path: str, sha256: str, allowed: bool = True) -> None:
+        with self._lock:
+            self.programs = [p for p in self.programs if _norm(p["path"]) != _norm(path)]
+            if allowed:
+                self.programs.append({"path": path, "sha256": sha256, "at": utc_now_iso()})
+            self._save()
 
     def app_allowed(self, name: str) -> bool:
         return name.lower() in set(self.default_apps) | set(self.apps)
@@ -242,6 +256,18 @@ class Governance:
                 return Decision("allow", "6 app allowed", f"{value} is on the apps list")
             return Decision("ask", "8 ask", f"{value} isn't on the apps she may open",
                             offer={"kind": "app", "app": value})
+        if kind == "program":                 # "<path>|<sha256>" of a program to start (ADR-0031)
+            path, _, sha = value.partition("|")
+            if odd_path(path) or self.off_limits(path):
+                return Decision("deny", "3 off limits", f"{path} is off limits")
+            if self.own_folder_locked(path):
+                return Decision("deny", "4 her own folder", "she never starts programs from her own folder")
+            if self.places.program_allowed(path, sha):
+                return Decision("allow", "6 program allowed", f"Ian lets her start {Path(path).name}")
+            known = any(_norm(p["path"]) == _norm(path) for p in self.places.programs)
+            why = (f"{Path(path).name} has changed since Ian allowed it" if known
+                   else f"starting {Path(path).name} needs Ian's yes")
+            return Decision("ask", "8 ask", why, offer={"kind": "program", "path": path, "sha256": sha})
         if kind == "connection":
             if self.connections is None:
                 return Decision("deny", "3 connection", "app connections aren't running")
