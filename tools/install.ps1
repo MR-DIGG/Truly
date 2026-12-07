@@ -66,6 +66,12 @@ $VoiceFiles = @(
      What = "expressive voice engine (Supertonic 3: 10 voices, laughs and sighs)" }
 )
 $Supertonic = $VoiceFiles[-1]
+# ADR-0031: a small keyword spotter that listens only for "Truly" (about 17 MB download, 33 MB on disk)
+$Kws = @{ Name = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"; Dir = "models\voice\kws";
+  Url = "$SherpaRel/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"; Bytes = 17626723;
+  Sha = "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"; What = "wake word (listens only for `"Truly`")" }
+$VoiceFiles += $Kws
+$KwsDir = "models/voice/kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 
 # ---- stage 4: GPU voice (ADR-0014). Qwen3-TTS VoiceDesign: any voice from a written description.
 $PipWheel = @{ Name = "pip-25.2-py3-none-any.whl"; Bytes = 1752557; Sha = "6d67a2b4e7f14d8b31b8b52648866fa717f45a1eb70e83002f4331d07e953717" }
@@ -254,6 +260,19 @@ if (Test-Path $voiceInstalled) {
     Add-Content -Encoding UTF8 $voiceInstalled "`r`n[tts.supertonic]`r`ndir = `"models/voice/tts/sherpa-onnx-supertonic-3-tts-int8-2026-05-11`"`r`narchive_sha256 = `"$($Supertonic.Sha)`""
     Say "Supertonic added." "Green"
   }
+  if (-not (Select-String -Path $voiceInstalled -Pattern '^\[kws\]' -Quiet)) {
+    Say "Adding the wake word ($([math]::Round($Kws.Bytes / 1MB)) MB): a small model that listens only for `"Truly`"." "White"
+    $dir = Join-Path $Root $Kws.Dir
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $dest = Join-Path $dir $Kws.Name
+    Get-File $Kws.Url $dest
+    Assert-Sha $dest $Kws.Sha
+    & tar.exe -xjf $dest -C $dir
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't unpack $($Kws.Name)." }
+    Remove-Item $dest
+    Add-Content -Encoding UTF8 $voiceInstalled "`r`n[kws]`r`ndir = `"$KwsDir`"`r`narchive_sha256 = `"$($Kws.Sha)`""
+    Say "Wake word added." "Green"
+  }
 } else {
 Say "Stage 3: Install Truly's voice (speech in and out, all on your CPU)." "White"
 if (-not (Test-Path (Join-Path $env:SystemRoot "System32\msvcp140.dll"))) {
@@ -330,6 +349,9 @@ dir = "models/voice/tts/sherpa-onnx-pocket-tts-int8-2026-01-26"
 
 [tts.supertonic]
 dir = "models/voice/tts/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+
+[kws]
+dir = "$KwsDir"
 "@ | Set-Content -Encoding UTF8 $voiceInstalled
 
 Say ""

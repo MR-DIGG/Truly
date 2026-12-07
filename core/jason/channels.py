@@ -390,17 +390,27 @@ def make_server(host: str, port: int, *, perception, brain, hub, memory, status_
             finally:
                 hub.unsubscribe(thread, q)
 
-    def answer(tid, ans: str, typed: str | None = None) -> bool:
+    def answer(tid, ans: str, typed: str | None = None, channel: str = "text_ui") -> bool:
         pending = {a["tool_request_id"]: a for a in actions.asks.pending()} if actions is not None else {}
         item = pending.get(tid) if tid else (list(pending.values())[-1] if pending else None)
         if not item or not actions.asks.answer(item["tool_request_id"], ans):
             return False
         th = item.get("thread_id") or "main"
         if typed:
-            hub.send(th, {"type": "user", "request_id": item.get("request_id"), "text": typed})
+            hub.send(th, {"type": "user", "request_id": item.get("request_id"), "text": typed, "channel": channel})
         hub.send(th, {"type": "answered", "request_id": item.get("request_id"),
                       "tool_request_id": item["tool_request_id"], "answer": ans})
         return True
+
+    def spoken_answer(text: str) -> bool:
+        """ADR-0031: "yes" / "no" said out loud answers her pending question, just like typing it."""
+        if actions is None or not actions.asks.pending():
+            return False
+        ans = typed_answer(text)
+        return bool(ans and answer(None, ans, typed=text, channel="voice"))
+
+    if voice is not None and getattr(voice, "out", None) is not None:
+        voice.out.answer_hook = spoken_answer
 
     def live_view() -> dict:
         live = getattr(voice, "live", None) if voice else None

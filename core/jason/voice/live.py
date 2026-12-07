@@ -32,12 +32,52 @@ NAME = re.compile(r"^\W*(hey|ok|okay|hi|yo)?\W*truly\b[\s,.!?]*", re.I)
 ECHO_TAIL_S = 0.5          # live listening: the room still rings with her voice for a moment after she stops
 FOLLOW_UP_S = 8.0          # after "Truly?" on its own, the next thing said counts as addressed to her
 NAME_WITHIN_WORDS = 4      # listening for her name: a turn whose first words don't include it is let go early
+WAKE_PREROLL_S = 1.6       # ADR-0031: sound kept from before the spotter heard "Truly", so the turn starts with it
+ECHO_WINDOW_S = 2.5        # her name in what she said this recently means the spotter may have heard her own echo
+# ADR-0031 (Ian, 2026-12-07): "Truly, stop" just makes her go quiet. These are whole turns, after her name.
+HUSH = re.compile(r"^(ok(ay)?\s+)?(stop( talking)?|be quiet|quiet|hush|shh+|shush|enough|that'?s enough|"
+                  r"never ?mind|cancel|stop it|stop that|pause)(\s+(please|now|thanks|thank you))?$", re.I)
 
 
 def addressed(text: str) -> bool:
     """Does this (partial) transcript start by calling Truly? ("Truly, ...", "hey Truly ...", "so um Truly ...")"""
     words = re.findall(r"[a-z']+", text.lower())
     return "truly" in words[:NAME_WITHIN_WORDS]
+
+
+def after_name(text: str, anywhere: bool = False) -> str | None:
+    """What was said to her: the words after "Truly" when her name is among the first few words, else None.
+    "so um Truly, what time is it" -> "what time is it"; "Truly" -> ""; "I truly think so" -> None.
+    anywhere: the spotter heard her name, and the turn holds a moment of sound from before it, so her name may come
+    later ("...and then. Truly, what time is it"). It still has to be her name: the start of a sentence, or after
+    a filler, never "I truly think"."""
+    m = NAME.match(text)
+    if m:
+        return text[m.end():].strip()
+    words = list(re.finditer(r"[A-Za-z']+", text))
+    for i, w in enumerate(words if anywhere else words[:NAME_WITHIN_WORDS]):
+        if w.group(0).lower() != "truly":
+            continue
+        rest = re.sub(r"^[\s,.!?]+", "", text[w.end():]).strip()
+        if all(x.group(0).lower() in FILLERS for x in words[:i]):
+            return rest
+        if anywhere:
+            prev = words[i - 1]
+            gap = text[prev.end():w.start()]
+            if re.search(r"[.!?,;:]", gap) or prev.group(0).lower() in FILLERS:
+                return rest
+            continue
+        return None                       # "I truly ..." / "it's truly ...": the word, not her name
+    return None
+
+
+FILLERS = {"so", "um", "uh", "er", "erm", "hmm", "hey", "hi", "ok", "okay", "yo", "oh", "and", "well", "right",
+           "alright", "now", "ah"}
+
+
+def hushed(rest: str) -> bool:
+    """Is what he said after her name only "stop" (or "be quiet", "never mind" ...)?"""
+    return bool(HUSH.match(re.sub(r"[^\w\s']", "", rest).strip()))
 
 
 class VoiceOut:
@@ -53,6 +93,8 @@ class VoiceOut:
         self.gen = 0                               # bumped on interrupt: queued work from before is dropped
         self._stop = threading.Event()
         self.speakers: dict[str, object] = {}     # request id -> Speaker, fixed for one sentence run
+        self.spoken: deque = deque(maxlen=40)      # (starts, ends, text) of what she said aloud, for echo checks
+        self.answer_hook = None                    # set by the chat channel: a spoken "yes"/"no" answers her question
 
     # ---------------------------------------------------------------- sessions
     def add(self, s: "VoiceSession") -> None:
@@ -99,6 +141,14 @@ class VoiceOut:
     def speaking(self) -> bool:
         return time.monotonic() < self.speaking_until or not self.q.empty()
 
+    def said_name_recently(self, window_s: float = ECHO_WINDOW_S) -> bool:
+        """ADR-0031: did she herself say "Truly" in the last moment? Then a spotter hit may be her own echo."""
+        now = time.monotonic()
+        for start, end, text in list(self.spoken):
+            if start <= now and end >= now - window_s and re.search(r"\btruly\b", text, re.I):
+                return True
+        return False
+
     # ---------------------------------------------------------------- run
     def start(self) -> None:
         threading.Thread(target=self._listen, name="VoiceOutListen", daemon=True).start()
@@ -136,7 +186,9 @@ class VoiceOut:
         elif t == "status" and m.get("stage") == "escalate" and m.get("text"):
             self.say(rid, m["text"], "thinking")
         elif t == "ask":
-            self.say(rid, m.get("prompt", ""), "ask", force=True)
+            # ADR-0031: spoken short ("Can I ...? Yes or no?"); the full question stays on screen. Spoken only when
+            # Ian talked to her, the same rule as her replies.
+            self.say(rid, m.get("spoken") or m.get("prompt", ""), "ask")
         elif t == "reminder":
             self.say(m.get("reminder_id") or ulid(), m.get("text", ""), "reminder", force=True)
         elif t == "done":
@@ -269,7 +321,9 @@ class VoiceOut:
             if not sent:
                 continue
             now = time.monotonic()
-            self.speaking_until = max(self.speaking_until, now) + audio_ms / 1000
+            starts = max(self.speaking_until, now)
+            self.speaking_until = starts + audio_ms / 1000
+            self.spoken.append((starts, self.speaking_until, note.text))
             if r["first_audio"] is None:
                 r["first_audio"] = round((now - r["t0"]) * 1000)
             r["audio_ms"] = r.get("audio_ms", 0) + audio_ms
@@ -308,6 +362,9 @@ class VoiceSession:
         self.duplex = True           # False: no echo cancelling, so her own voice must not interrupt her
         self.ignoring = False        # listening for her name, and this stretch of talk isn't for her
         self.follow_until = 0.0      # "Truly?" on its own opens a short window for the actual question
+        self.wake = None             # ADR-0031: the "Truly" spotter's stream (made when first needed)
+        self.wake_buf: deque = deque(maxlen=int(STT_RATE * WAKE_PREROLL_S / 512) + 1)
+        self.woke = False            # this turn was opened by the spotter hearing her name
 
     # ---------------------------------------------------------------- I/O
     def send(self, obj: dict) -> bool:
@@ -404,6 +461,10 @@ class VoiceSession:
             self.silence_ms += ms
             if self.silence_ms > 300:
                 self.speech_ms = 0.0
+        if self.tr is None and self.listen_for == "name" and time.monotonic() > self.follow_until and \
+                self._spotter() is not None:
+            self._spot(frame)
+            return
         if self.ignoring:
             if self.silence_ms > 500:
                 self.ignoring = False
@@ -440,8 +501,49 @@ class VoiceSession:
         """One turn's listening events share a span: one "listen" station on the dashboard."""
         return self.turn_span
 
-    def _start_turn(self, preroll: bool) -> None:
-        self.rid = ulid()
+    # ---------------------------------------------------------------- her name (ADR-0031)
+    def _spotter(self):
+        if self.wake is None and getattr(self.rt, "state", "ready") == "ready" and hasattr(self.rt, "new_wake"):
+            try:
+                self.wake = self.rt.new_wake()
+            except Exception:  # noqa: BLE001 — no spotter: the name is found in the transcript instead
+                self.wake = None
+        return self.wake
+
+    def _spot(self, frame: list[float]) -> None:
+        """Idle and listening for her name: only the small spotter runs. Also while she talks, so "Truly" stops her."""
+        self.wake_buf.append(frame)
+        if not self.wake.feed(frame):
+            return
+        talking = self.out.speaking or time.monotonic() < self.out.speaking_until + ECHO_TAIL_S
+        rid = ulid()
+        if talking and self.out.said_name_recently():
+            self.bus.publish("voice.wake.heard", {"request_id": rid, "outcome": "echo", "while_speaking": True,
+                                                  "summary": "Heard \"Truly\", but she had just said it herself"},
+                             request_id=rid, thread_id=self.thread)
+            return
+        interrupted = self.out.current if talking else None
+        if talking:
+            self.out.interrupt(by="name", session=self)
+            self.bus.publish("percept.bargein", {"thread_id": self.thread, "during_request_id": interrupted or "-"},
+                             thread_id=self.thread)
+        self.bus.publish("voice.wake.heard", {"request_id": rid, "outcome": "interrupted" if talking else "listening",
+                                              "while_speaking": talking,
+                                              "summary": "Stopped talking: heard \"Truly\"" if talking
+                                              else "Heard \"Truly\": listening"},
+                         request_id=rid, thread_id=self.thread)
+        self.send({"type": "heard", "request_id": rid})
+        self.preroll.clear()
+        self.preroll.extend(self.wake_buf)
+        self.wake_buf.clear()
+        self.speech_ms, self.silence_ms = BARGEIN_MIN_MS, 0.0
+        self.ignoring = False
+        self._start_turn(preroll=True, rid=rid)
+        self.woke = True
+
+    def _start_turn(self, preroll: bool, rid: str | None = None) -> None:
+        self.woke = False
+        self.rid = rid or ulid()
         self.turn_span = ulid()
         self.tr = self.rt.recognizer.stream()
         self.partial = ""
@@ -461,7 +563,8 @@ class VoiceSession:
                 self._last_partial_sent = now
                 self.send({"type": "partial", "request_id": self.rid, "text": text})
             if self.mode == "open" and self.listen_for == "name" and time.monotonic() > self.follow_until and \
-                    len(re.findall(r"[a-z']+", text.lower())) >= NAME_WITHIN_WORDS and not addressed(text):
+                    not self.woke and len(re.findall(r"[a-z']+", text.lower())) >= NAME_WITHIN_WORDS and \
+                    not addressed(text):
                 # Not for her: stop transcribing until the talking pauses (saves the CPU on a long conversation)
                 rid = self.rid
                 self.tr, self.rid, self.partial, self.ignoring = None, None, "", True
@@ -474,6 +577,14 @@ class VoiceSession:
                 self.bus.publish("percept.transcript.partial", {"request_id": self.rid, "text": text[:300],
                                                                 "confidence": 0.0},
                                  request_id=self.rid, thread_id=self.thread, span_id=self.turn_span)
+
+    def _hush(self, rid: str, text: str) -> None:
+        """ "Truly, stop": she goes quiet, and it isn't a new message for her to answer (Ian, 2026-12-07)."""
+        if self.out.speaking:
+            self.out.interrupt(by="voice", session=self)
+        self.bus.publish("voice.hushed", {"request_id": rid, "text": text[:200], "summary": "Went quiet: " + text[:80]},
+                         request_id=rid, thread_id=self.thread, span_id=self._span(rid))
+        self.send({"type": "hushed", "request_id": rid, "text": text})
 
     def _drop(self, why: str) -> None:
         self.tr, self.rid, self.partial = None, None, ""
@@ -498,25 +609,40 @@ class VoiceSession:
         self.bus.publish("percept.turn.ended", {"request_id": rid, "silence_ms": silence,
                                                 "semantic_confidence": conf if why == "end of turn" else 1.0,
                                                 "reason": why}, request_id=rid, thread_id=self.thread, span_id=self._span(rid))
+        woke, self.woke = self.woke, False
+        if self.wake is not None:
+            self.wake.reset()                      # listen for her name afresh after every turn
         if self.mode == "open" and self.listen_for == "name":
             followed = time.monotonic() <= self.follow_until
             self.follow_until = 0.0
-            if NAME.match(text) and not NAME.sub("", text).strip():
+            rest = after_name(text, anywhere=woke)
+            if rest is not None and rest and hushed(rest):
+                return self._hush(rid, text)
+            if rest is not None and not rest.strip(" ,.!?"):
                 # Just her name: she's listening now, and the next thing said is for her
                 self.follow_until = time.monotonic() + FOLLOW_UP_S
                 self.bus.publish("voice.live.wake", {"request_id": rid, "text": text[:200],
                                                      "follow_up_s": FOLLOW_UP_S},
                                  request_id=rid, thread_id=self.thread, span_id=self._span(rid))
-                self.send({"type": "wake", "request_id": rid, "text": text})
+                self.send({"type": "wake", "request_id": rid, "text": text, "chime": not woke})  # one chime
                 return
-            if not NAME.match(text) and not followed:
+            if rest is None and not followed:
                 self.bus.publish("percept.rejected", {"channel": "voice", "reason": "not addressed to Truly"},
                                  request_id=rid, thread_id=self.thread, span_id=self._span(rid))
                 self.send({"type": "dropped", "request_id": rid, "reason": "not addressed to Truly", "text": text})
                 return
-            text = NAME.sub("", text).strip() or text
+            if followed and rest is None and hushed(text):
+                return self._hush(rid, text)
+            text = rest or text
         text = text[:1].upper() + text[1:]
         self.send({"type": "final", "request_id": rid, "text": text})
+        hook = self.out.answer_hook
+        if hook is not None:
+            try:
+                if hook(text):                     # "yes" / "no" to the question she's waiting on
+                    return
+            except Exception:  # noqa: BLE001 — never lose what he said
+                pass
         p = self.perception.perceive(text, thread_id=self.thread, channel="voice", request_id=rid)
         if p is not None:
             self.brain.submit(p)

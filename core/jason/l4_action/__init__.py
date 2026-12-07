@@ -13,7 +13,7 @@ import hashlib
 import json
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable
 
 from jason.l0_runtime.bus import EventBus
@@ -116,6 +116,29 @@ def ask_prompt(cap: Capability, targets: list[tuple], d, goal: str) -> str:
         undo = ""
     why = f" It's for: {goal.rstrip('.')}." if goal else ""
     return f"I'd like to {what}{where}. {why_ask}{undo}{why} Go ahead?".replace("  ", " ")
+
+
+def ask_spoken(cap: Capability, targets: list[tuple]) -> str:
+    """ADR-0031: the same question, said out loud. Short: what and where, by name, then "Yes or no?". No folder paths,
+    no reason, and never Ian's own message read back to him; the full question stays on screen (Ian, 2026-12-07)."""
+    named = {key: (Path(v).name or v) if kind == "path" else v for kind, v, _e, key in targets}
+    named.update({key + "_dir": _place_name(Path(v).parent) for kind, v, _e, key in targets if kind == "path"})
+    try:
+        what = (cap.ask_words or f"use {cap.name}").format(**named)
+    except (KeyError, IndexError):
+        what = f"use {cap.name}"
+    first = next((v for kind, v, _e, _k in targets if kind == "path"), None)
+    where = f" in {_place_name(Path(first).parent)}" if first and "_dir}" not in (cap.ask_words or "") else ""
+    return f"Can I {what}{where}? Yes or no?".replace("  ", " ")
+
+
+def _place_name(p: Path) -> str:
+    """A folder as said aloud: its own name ("Downloads"), or the drive ("the C drive")."""
+    p = PureWindowsPath(str(p))
+    if p.name:
+        return p.name
+    drive = (p.drive or str(p)).rstrip(":/\\")
+    return f"the {drive} drive" if drive else str(p)
 
 
 class Asks:
@@ -464,7 +487,7 @@ class Actions:
             always_words = f"Yes, and let her open {d.offer['app']} any time"
         elif d.offer:
             always_words = "Yes, and don't ask again for this"
-        info = {"prompt": prompt, "capability": cap.name, "scope": scope_text(targets), "effect": cap.effect,
+        info = {"prompt": prompt, "spoken": ask_spoken(cap, targets), "capability": cap.name, "scope": scope_text(targets), "effect": cap.effect,
                 "options": options, "always_words": always_words, "offer": d.offer,
                 "request_id": request_id, "thread_id": thread_id}
         self.asks.open(tid, info)

@@ -106,6 +106,14 @@ export class Voice {
             case "stop":
                 this.stopPlayback(false);
                 break;
+            case "heard":
+                s.note = "Heard \"Truly\". Listening…";
+                break;
+            case "hushed":
+                s.hearing = false;
+                s.partial = "";
+                s.note = "Gone quiet.";
+                break;
         }
         this.onChange();
     }

@@ -145,6 +145,7 @@
           "voice.engine.fallback",
           "voice.engine.started",
           "voice.first_words",
+          "voice.hushed",
           "voice.live.started",
           "voice.live.stopped",
           "voice.live.transcript.completed",
@@ -152,7 +153,8 @@
           "voice.restyle.applied",
           "voice.shaping.completed",
           "voice.shaping.conflict",
-          "voice.shaping.started"
+          "voice.shaping.started",
+          "voice.wake.heard"
         ]
       },
       "layer": {
@@ -2766,6 +2768,52 @@
         "input_chars",
         "request_class",
         "request_id"
+      ],
+      "additionalProperties": true
+    },
+    "voice.wake.heard": {
+      "x-layer": "L1",
+      "x-source": "docs/05-decisions/ADR-0031-wake-word-and-talking-over-her.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "outcome": {
+          "enum": [
+            "listening",
+            "interrupted",
+            "echo"
+          ]
+        },
+        "while_speaking": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "request_id",
+        "while_speaking"
+      ],
+      "additionalProperties": true
+    },
+    "voice.hushed": {
+      "x-layer": "L1",
+      "x-source": "docs/05-decisions/ADR-0031-wake-word-and-talking-over-her.md",
+      "type": "object",
+      "properties": {
+        "request_id": {},
+        "text": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "text"
       ],
       "additionalProperties": true
     }
