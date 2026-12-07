@@ -2,6 +2,14 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-07
+- **A real wake word, talking over her by name, and short spoken questions (ADR-0031).** Ian: "you can't interrupt and there is no wake word and when she responds she will sometimes read your entire message." Her log showed the read-back was permission questions ("It's for:" + his whole message) spoken even when he typed.
+  - Wake word: sherpa-onnx's small keyword spotter listens only for "Truly" (`[kws]`, installer adds it, 17 MB); the full recognizer starts only after it hears her name. Without it, the old transcript check stays.
+  - Say "Truly" while she talks and she stops at once (PC mic too, no headphones): her own "Truly" from the speakers is recognised as echo and ignored. "Truly, stop" (or be quiet / never mind) just makes her go quiet. One chime when she hears her name.
+  - Permission questions are spoken short ("Can I make the folder X in Y? Yes or no?", `ask_spoken`), only when he spoke to her; the full question stays on screen (Ian OK'd, 2026-12-07). A spoken yes/no answers it.
+  - "Listen for Truly" button on the voice bar; live listening in the tray and sidebar renamed to match.
+  - Events `voice.wake.heard` (listening | interrupted | echo), `voice.hushed`; `voice.bargein` `by: "name"`.
+
 ## 2026-12-06
 - **Finding things from Ian's own words (ADR-0030).** Ian: "take any string of words and find the files even if they are out of order spelled wrong". Tools take his words; `findwords` scores every real path on covering all of them (any order, typos, joined/split, spread over parent folders; parents never win by part); clear-winner rule; a background map of names (`data/namemap.sqlite`); a goal check before she stops; no repeated looks. 310 messy requests on a made-up PC: 310 right. `turn.md` v3.
 - **Tools find what she means (ADR-0028).** Ian: "she will … put underscores between the words, search for that exact folder and if it doesn't exist give up". Every file/folder arg (her tools, `pc.open`, connected apps) is found by name in code before the tool runs: part-by-part fix, then a widening search (nearest folder → her places → all of Home, asking once). New `fs.find`. Several matches → ask Ian; none → say where she looked. A missed find gets one nudge to use `fs.find`; the failing-tools stop needs 8 in a row. `turn.md` v2.

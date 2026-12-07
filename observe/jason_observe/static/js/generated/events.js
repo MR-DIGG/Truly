@@ -118,6 +118,7 @@ export const LAYER_OF = {
     "voice.engine.fallback": "L5",
     "voice.engine.started": "L5",
     "voice.first_words": "L5",
+    "voice.hushed": "L1",
     "voice.live.started": "L1",
     "voice.live.stopped": "L1",
     "voice.live.transcript.completed": "L1",
@@ -126,4 +127,5 @@ export const LAYER_OF = {
     "voice.shaping.completed": "L5",
     "voice.shaping.conflict": "L5",
     "voice.shaping.started": "L5",
+    "voice.wake.heard": "L1",
 };

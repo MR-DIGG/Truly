@@ -119,6 +119,7 @@ export type EventType =
   | "voice.engine.fallback"
   | "voice.engine.started"
   | "voice.first_words"
+  | "voice.hushed"
   | "voice.live.started"
   | "voice.live.stopped"
   | "voice.live.transcript.completed"
@@ -126,7 +127,8 @@ export type EventType =
   | "voice.restyle.applied"
   | "voice.shaping.completed"
   | "voice.shaping.conflict"
-  | "voice.shaping.started";
+  | "voice.shaping.started"
+  | "voice.wake.heard";
 
 export type Layer = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7';
 
@@ -259,6 +261,7 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "voice.engine.fallback": "L5",
   "voice.engine.started": "L5",
   "voice.first_words": "L5",
+  "voice.hushed": "L1",
   "voice.live.started": "L1",
   "voice.live.stopped": "L1",
   "voice.live.transcript.completed": "L1",
@@ -267,6 +270,7 @@ export const LAYER_OF: Record<EventType, Layer> = {
   "voice.shaping.completed": "L5",
   "voice.shaping.conflict": "L5",
   "voice.shaping.started": "L5",
+  "voice.wake.heard": "L1",
 };
 
 /** brain.cancelled (L3) */
@@ -1142,6 +1146,13 @@ export interface VoiceFirstWordsPayload {
   ttft_ms?: number;
 }
 
+/** voice.hushed (L1) */
+export interface VoiceHushedPayload {
+  request_id: unknown;
+  text: string;
+  summary?: string;
+}
+
 /** voice.live.started (L1) */
 export interface VoiceLiveStartedPayload {
   by: string;
@@ -1202,4 +1213,12 @@ export interface VoiceShapingStartedPayload {
   request_class: unknown;
   channel: unknown;
   input_chars: number;
+}
+
+/** voice.wake.heard (L1) */
+export interface VoiceWakeHeardPayload {
+  request_id: unknown;
+  outcome: "listening" | "interrupted" | "echo";
+  while_speaking: boolean;
+  summary?: string;
 }
