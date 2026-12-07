@@ -393,7 +393,7 @@ class TestFileBasics(unittest.TestCase):
         self.assertTrue(self.inv("pc.open", {"target": str(self.h / "pic.png")}).ok)
         self.assertTrue(self.inv("pc.open", {"target": "notepad"}).ok)
         r = self.inv("pc.open", {"target": str(self.h / "setup.exe")})
-        self.assertIn("run a program", r.error)
+        self.assertIn("start it with pc.run", r.error)
         self.rig.ask_answerer("deny")
         self.assertTrue(self.inv("pc.open", {"target": "regedit"}).denied, "not on the apps list: asks")
         self.assertEqual(len(self.rig.opened), 2)
@@ -774,3 +774,81 @@ class TestFindingThings(unittest.TestCase):
             self.assertEqual(heuristic(Percept("r", "t", "text", "text", t, "now")).request_class, "task_tool", t)
         for t in ["How are you doing today?", "I love that song"]:
             self.assertNotEqual(heuristic(Percept("r", "t", "text", "text", t, "now")).request_class, "task_tool", t)
+
+
+def make_lnk(target: str) -> bytes:
+    """A minimal Windows shortcut (MS-SHLLINK) whose LinkInfo points at `target`."""
+    import struct
+    header = bytearray(0x4C)
+    struct.pack_into("<I", header, 0, 0x4C)
+    struct.pack_into("<I", header, 0x14, 0x02)                   # HasLinkInfo
+    vol = struct.pack("<IIII", 0x11, 3, 0x1234, 0x10) + b"\0"
+    base = target.encode("latin-1") + b"\0"
+    suffix = b"\0"
+    base_off = 0x1C + len(vol)
+    suffix_off = base_off + len(base)
+    size = suffix_off + len(suffix)
+    info = struct.pack("<IIIIIII", size, 0x1C, 1, 0x1C, base_off, 0, suffix_off) + vol + base + suffix
+    return bytes(header) + info
+
+
+class TestPrograms(unittest.TestCase):
+    """Ian, 2026-12-07: "can truly not open exes?" — "Yes, asking me first" (ADR-0031)."""
+
+    def setUp(self):
+        self.rig = ToolRig(lambda b: "")
+        self.h = self.rig.home
+        self.ran: list[str] = []
+        self.rig.brain.actions.services["runner"] = self.ran.append
+        self.exe = self.h / "Claude" / "Projects" / "TP Transcriber" / "TP Transcriber.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"MZ fake program")
+        (self.h / "Desktop").mkdir()
+        self.lnk = self.h / "Desktop" / "TP Transcriber.lnk"
+        self.lnk.write_bytes(make_lnk(str(self.exe)))
+
+    def tearDown(self):
+        self.rig.close()
+
+    def asked(self):
+        return [e for e in self.rig.events if e["type"] == "tool.confirm.needed"]
+
+    def test_a_shortcut_is_read_to_the_real_program(self):
+        from jason.l4_action.programs import lnk_target, program_of
+        self.assertEqual(lnk_target(str(self.lnk)), str(self.exe))
+        self.assertEqual(program_of(str(self.lnk)), canon(self.exe))
+
+    def test_a_new_program_asks_first_and_always_remembers_that_exact_file(self):
+        r = self.rig.inv("pc.run", {"program": str(self.exe)})       # nobody answers: not started
+        self.assertTrue(r.denied)
+        self.assertEqual(self.ran, [])
+        self.assertIn("TP Transcriber (", self.asked()[-1]["payload"]["prompt"], "the question names the program")
+        self.rig.ask_answerer("always")
+        r = self.rig.inv("pc.run", {"program": str(self.lnk)}, rid="r2")
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(self.ran, [canon(self.exe)], "the shortcut starts the real program")
+        n = len(self.asked())
+        r = self.rig.inv("pc.run", {"program": str(self.exe)}, rid="r3")
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(len(self.asked()), n, "Always: no question next time")
+        self.exe.write_bytes(b"MZ a different program")
+        r = self.rig.inv("pc.run", {"program": str(self.exe)}, rid="r4")
+        self.assertTrue(r.denied, "a changed file asks again")
+        self.assertIn("has changed", self.asked()[-1]["payload"]["prompt"])
+
+    def test_found_from_ians_words(self):
+        self.rig.ask_answerer("once")
+        r = self.rig.inv("pc.run", {"program": "tp transcriber"})
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(self.ran, [canon(self.exe)], "the shortcut and the program it starts are one match")
+
+    def test_scripts_installers_and_her_own_folder_stay_off(self):
+        bat = self.h / "go.bat"
+        bat.write_text("echo hi")
+        self.assertIn("isn't a program she can start", self.rig.inv("pc.run", {"program": str(bat)}).error)
+        mine = self.rig.proj / "Truly.exe"
+        mine.write_bytes(b"MZ")
+        self.assertTrue(self.rig.inv("pc.run", {"program": str(mine)}).denied)
+        r = self.rig.inv("pc.open", {"target": str(self.exe)})
+        self.assertIn("pc.run", r.error, "opening a program points her at pc.run")
+        self.assertEqual(self.ran, [])

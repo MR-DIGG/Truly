@@ -617,9 +617,11 @@ class Brain:
         """Before she stops: if Ian asked about a file or folder and his own words clearly fit one real thing she
         hasn't reached (not in her reply, not in any result), send her on to it. Only for file/folder asks."""
         words = fw.words_of(said_by_ian)
-        asks_for_thing = any(w in fw.WANT_DIR | fw.WANT_FILE or w in fw.TYPE_EXTS for w in words) or \
-            any(e["tool"].startswith("fs.") for e in ledger)
-        if not asks_for_thing or not fw.parse(said_by_ian).tokens:
+        # only when Ian's own message asks for a file or folder by its words: "find my backups folder", not
+        # "whats in there" (Ian's log, 2026-12-06: whole chatty sentences were searched for)
+        names_a_thing = any(w in fw.WANT_DIR | fw.WANT_FILE or w in fw.TYPE_EXTS for w in words)
+        tokens = fw.parse(said_by_ian).tokens
+        if not names_a_thing or not tokens or len(tokens) > 6:
             return None
         home = self.actions.services.get("home")
         nm = self.actions.services.get("namemap")

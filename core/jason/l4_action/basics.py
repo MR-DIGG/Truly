@@ -110,7 +110,9 @@ def open_thing(args, ctx):
         if not p.exists():
             raise ToolError(f"{p} doesn't exist")
         if p.suffix.lower() in NOT_OPENABLE:
-            raise ToolError(f"I don't open {p.suffix} files: that would run a program")
+            if p.suffix.lower() in (".exe", ".lnk"):
+                raise ToolError(f"{p.name} is a program: start it with pc.run (it asks Ian first)")
+            raise ToolError(f"I don't open {p.suffix} files: that would run a script or install something")
         label = p.name or str(p)
     else:
         label = target

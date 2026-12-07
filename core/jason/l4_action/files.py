@@ -33,7 +33,10 @@ RESERVED_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10))
 
 
 def _when(ts: float) -> str:
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+    try:
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):   # Windows can't show some dates (files from a TP-7, 2026-12-06)
+        return "date unknown"
 
 
 def _p(ctx: ToolCtx, key: str = "path") -> Path:
