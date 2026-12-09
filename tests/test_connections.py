@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import _paths  # noqa: F401
+from mock_llama import default_script
 from test_tools import ToolRig, act_script, tool_events
 
 from jason.channels import make_server
@@ -28,6 +29,7 @@ class FakeApp:
     def __init__(self):
         self.calls: list[dict] = []
         self.ideas: list[str] = []
+        self.polishing = False
         app = self
 
         class H(BaseHTTPRequestHandler):
@@ -62,6 +64,13 @@ class FakeApp:
                 if action == "find_ideas":
                     return self._send(200, {"ok": True, "summary": f"Found {len(app.ideas)} ideas",
                                             "output": "\n".join(app.ideas) or "none"})
+                if action == "polish_idea":
+                    app.polishing = True
+                    return self._send(200, {"ok": True, "summary": "Started polishing your idea",
+                                            "output": "Started polishing. I'll send a notice when it's done."})
+                if action == "polish_status":
+                    return self._send(200, {"ok": True, "summary": "Polishing: 40% done" if app.polishing
+                                            else "Nothing running"})
                 if action == "delete_idea":
                     return self._send(200, {"ok": False, "error": "that idea is locked"})
                 self._send(404, {"ok": False, "error": "unknown action"})
@@ -109,6 +118,16 @@ type = "text"
 required = true
 
 [[actions]]
+name = "polish_idea"
+description = "Polish an idea (takes a while; sends a notice when done)."
+effect = "make"
+
+[[actions]]
+name = "polish_status"
+description = "How the polishing is going."
+effect = "look"
+
+[[actions]]
 name = "delete_idea"
 description = "Remove an idea."
 effect = "remove"
@@ -116,6 +135,10 @@ effect = "remove"
 [[notices]]
 name = "idea_due"
 description = "An idea Ian scheduled is due."
+
+[[notices]]
+name = "idea_polished"
+description = "An idea Truly asked to polish is done."
 """
 
 
@@ -138,9 +161,10 @@ class TestManifest(unittest.TestCase):
     def test_good_file(self):
         c = parse_manifest(write_manifest(self.dir, MANIFEST.format(secret=SECRET, port=7420)))
         self.assertEqual((c.id, c.name, c.reach["kind"], c.reach["port"]), ("spark_catcher", "Spark Catcher", "http", 7420))
-        self.assertEqual([a for a in c.actions], ["capture_idea", "find_ideas", "tag_idea", "delete_idea"])
+        self.assertEqual([a for a in c.actions], ["capture_idea", "find_ideas", "tag_idea", "polish_idea", "polish_status",
+                                                 "delete_idea"])
         self.assertEqual(c.actions["capture_idea"].args["text"], ("str", True, "the idea in a sentence"))
-        self.assertEqual(list(c.notices), ["idea_due"])
+        self.assertEqual(list(c.notices), ["idea_due", "idea_polished"])
 
     def test_the_example_for_app_makers_is_valid(self):
         ex = Path(__file__).resolve().parent.parent / "docs" / "integrations" / "example" / "truly-connection.toml"
@@ -268,6 +292,10 @@ class TestConnections(unittest.TestCase):
             self.assertEqual(quiet[0], 200)
             self.assertFalse(quiet[1]["shown"], "notes are off until Ian lets the app send them")
             self.assertEqual(self.notices, [])
+            heard = rig.brain.actions.services["inbox"].since(0)
+            self.assertEqual([(i["source"], i["message"]) for i in heard],
+                             [("spark_catcher", "Your lamp idea is due today.")],
+                             "Truly still hears it for her own jobs (ADR-0032); only the window note waits")
             self.assertEqual(post("/v1/connections/notices", {"id": "spark_catcher", "on": True}, secret="")[0], 200)
             self.assertEqual(post("/v1/connections/spark_catcher/notice", note, secret="wrong")[0], 403)
             self.assertEqual(post("/v1/connections/spark_catcher/notice", note, origin="http://evil.example")[0], 403)
@@ -302,6 +330,96 @@ class TestConnections(unittest.TestCase):
         self.assertEqual(self.app.ideas, ["solar lamp"])
         route = next(e for e in self.rig.events if e["type"] == "brain.route.decided" and e["request_id"] == rid)
         self.assertEqual(route["payload"]["request_class"], "task_tool")
+
+
+class TestLongJobs(unittest.TestCase):
+    """ADR-0032: a long job keeps going. She waits for an app's work instead of ending, the job's steps stay inside
+    the model's context, and actions that work never use up a budget."""
+
+    def setUp(self):
+        self.app = FakeApp()
+        self.rig = ToolRig(lambda b: "")
+        self.folder = self.rig.proj / "connections"
+        write_manifest(self.folder, MANIFEST.format(secret=SECRET, port=self.app.port))
+        self.conns = Connections(self.folder, self.rig.data / "connections.json",
+                                 lambda t, p, level="info", **kw: self.rig.bus.publish(t, p, level=level, **kw))
+        self.rig.brain.actions.connections = self.conns
+        self.conns.scan()
+        self.conns.set_enabled("spark_catcher", True)
+
+    def tearDown(self):
+        self.rig.close()
+        self.app.close()
+
+    def test_she_waits_for_the_app_and_carries_on(self):
+        seen = {"nudged": False}
+
+        def script(body):
+            msgs = body["messages"]
+            if "STAGE: TURN" not in msgs[0]["content"]:
+                return default_script(body)
+            last = msgs[-1]["content"]
+            if "RESULT of clock.wait" in last:
+                return json.dumps({"thought": "it finished", "tool": "done", "args": {},
+                                   "reply": "Spark Catcher sent word: the lamp idea is polished."})
+            if "is still working on something you started" in last:
+                seen["nudged"] = True
+                return json.dumps({"thought": "wait", "tool": "clock.wait",
+                                   "args": {"app": "Spark Catcher", "minutes": 1}, "reply": ""})
+            if "RESULT of spark_catcher.polish_idea" in last:
+                return json.dumps({"thought": "it'll tell me", "tool": "done", "args": {},
+                                   "reply": "I started polishing it; Spark Catcher will let me know."})
+            return json.dumps({"thought": "start it", "tool": "spark_catcher.polish_idea", "args": {}, "reply": ""})
+
+        self.rig.mock.script = script
+
+        def finish_later():
+            time.sleep(1.0)
+            self.app.polishing = False
+            self.conns.notice("spark_catcher", SECRET, {"name": "idea_polished",
+                                                        "message": "Polished the lamp idea."})
+        threading.Thread(target=finish_later, daemon=True).start()
+        t0 = time.time()
+        rid, out = self.rig.say("polish my lamp idea in Spark Catcher", wait=30)
+        self.assertTrue(seen["nudged"], "saying 'it'll let me know' doesn't end the job while the app works")
+        self.assertLess(time.time() - t0, 20, "the app's notice ended the wait early")
+        self.assertIn("polished", out[-1]["text"])
+        waits = [e["payload"] for e in self.rig.events if e["type"] == "tool.completed"
+                 and "Waited" in e["payload"]["summary"]]
+        self.assertTrue(waits and "1 note" in waits[0]["summary"], waits)
+        commit = next(e for e in self.rig.events if e["type"] == "brain.commit" and e["request_id"] == rid)
+        self.assertIn("wait_nudged", commit["payload"]["flags"])
+        self.assertEqual(self.conns.close_idle(now=time.monotonic() + 10 ** 6), [], "never started by Truly here")
+
+    def test_a_long_job_runs_past_the_old_limits_and_fits_the_context(self):
+        from types import SimpleNamespace
+        self.rig.brain.models.specs = {"brain": SimpleNamespace(context=4096)}
+        n = 90   # more than the old 40 app actions, and far more than fits in 4096 tokens unfolded
+
+        def script(body):
+            msgs = body["messages"]
+            if "STAGE: TURN" not in msgs[0]["content"]:
+                return default_script(body)
+            done = len(self.app.ideas)
+            if done >= n:
+                return json.dumps({"thought": "all saved", "tool": "done", "args": {},
+                                   "reply": f"Saved all {n} ideas in Spark Catcher."})
+            return json.dumps({"thought": f"idea {done + 1}", "tool": "spark_catcher.capture_idea",
+                               "args": {"text": f"idea number {done + 1} " + "with some words " * 8}, "reply": ""})
+
+        self.rig.mock.script = script
+        rid, out = self.rig.say("save my ninety ideas to Spark Catcher", wait=120)
+        self.assertEqual(len(self.app.ideas), n, "every step ran: no step cap, no budget for actions that work")
+        self.assertIn(f"all {n}", out[-1]["text"])
+        turns = [r for r in self.rig.mock.requests if "STAGE: TURN" in r["messages"][0]["content"]]
+        first = sum(len(m["content"]) for m in turns[0]["messages"])
+        biggest = max(sum(len(m["content"]) for m in r["messages"]) for r in turns)
+        self.assertLess(biggest - first, 12000, "the job's steps stay bounded however long it runs")
+        self.assertTrue(any("SO FAR IN THIS JOB" in r["messages"][-1]["content"] or
+                            any("SO FAR IN THIS JOB" in m["content"] for m in r["messages"]) for r in turns))
+        roles = [m["role"] for m in turns[-1]["messages"][1:]]
+        self.assertTrue(all(a != b for a, b in zip(roles, roles[1:])), f"turns alternate: {roles}")
+        self.assertNotIn("policy.budget.exhausted", [e["type"] for e in self.rig.events])
 
 
 class TestCommandApps(unittest.TestCase):

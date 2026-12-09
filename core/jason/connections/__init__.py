@@ -43,6 +43,10 @@ from jason.l4_action.base import Capability, ToolError
 MANIFEST = "truly-connection.toml"
 FORMAT = 1
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
+# An action reply that says the work is still going (ADR-0032). Apps can also say {"pending": true}.
+PENDING_RE = re.compile(r"\b(started|starting|queued|in progress|working on|still (?:working|running)|\d{1,3} ?% done|"
+                        r"will (?:send|notify)|when (?:it'?s )?done|waiting in line)\b", re.I)
+PENDING_HOLD_S = 6 * 3600   # an app with work Truly started isn't asked to close for this long, or until it says done
 ACTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 RESERVED = {"fs", "clock", "pc", "truly", "jason", "done", "app", "apps", "system", "voice", "persona"}
 EFFECTS = ("look", "make", "change", "remove")
@@ -87,6 +91,7 @@ class Connection:
     proc: object = None       # the process, when Truly started the app herself
     last_used: float = 0.0
     notices_on: bool = False  # Ian lets this app put notes in Truly's window (off until he says so)
+    pending_since: float = 0.0  # Truly started work there that isn't finished yet (ADR-0032)
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "description": self.description, "maker": self.maker,
@@ -224,6 +229,7 @@ class Connections:
         self.max_actions = int(pol.get("max_actions_per_app", 30))
         self.on_found = on_found
         self.on_notice = on_notice
+        self.inbox = None          # set by the host: where notices go for Truly's own jobs (ADR-0032)
         self._lock = threading.RLock()
         self.items: dict[str, Connection] = {}
         self.rejected: dict[str, str] = {}      # folder name -> reason
@@ -383,10 +389,15 @@ class Connections:
     def _handler(self, cid: str, action: str):
         def run(args, ctx):
             # file/folder args were already found by name in the L4 pipeline (ADR-0028, l4_action/locate.py)
-            return self.call(cid, action, args, request_id=ctx.request_id)
+            return self.call_full(cid, action, args, request_id=ctx.request_id)
         return run
 
     def call(self, cid: str, action: str, args: dict, *, request_id: str = "") -> tuple[str, str]:
+        summary, output, _info = self.call_full(cid, action, args, request_id=request_id)
+        return summary, output
+
+    def call_full(self, cid: str, action: str, args: dict, *, request_id: str = "") -> tuple[str, str, dict]:
+        """call(), plus {"pending": the app is still working on it, "app": id} for the brain (ADR-0032)."""
         with self._lock:
             c = self.items.get(cid)
         if c is None or c.state != "on":
@@ -395,6 +406,7 @@ class Connections:
         timeout = min(a.timeout_s, self.max_timeout_s)
         body = {"truly_connection": FORMAT, "request_id": request_id, "action": action, "args": args}
         if c.reach["kind"] == "http":
+            c.last_used = time.monotonic()   # before starting it: the idle closer mustn't ask it to quit mid-start
             self._ensure_running(c)
             c.last_used = time.monotonic()
             try:
@@ -409,7 +421,13 @@ class Connections:
             raise ToolError(f"{c.name} said: {str(reply.get('error') or 'it did not work')[:300]}")
         summary = str(reply.get("summary") or f"{c.name} did {action}")[:200]
         output = str(reply.get("output") or summary)[:MAX_OUTPUT]
-        return summary, output
+        pending = reply.get("pending")
+        pending = bool(pending) if isinstance(pending, bool) else bool(PENDING_RE.search(summary))
+        if pending:
+            c.pending_since = time.monotonic()
+            output += (f"\n(Still working. Use clock.wait with app \"{c.name}\" to wait for it, then check and "
+                       "carry on.)")
+        return summary, output, {"pending": pending, "app": c.id}
 
     def _http(self, c: Connection, method: str, path: str, body: dict | None, timeout: float):
         conn = http.client.HTTPConnection(c.reach["host"], c.reach["port"], timeout=timeout)
@@ -535,6 +553,8 @@ class Connections:
             idle = c.reach.get("close_after_idle_s", 0)
             if c.proc is None or not idle or now - c.last_used < idle:
                 continue
+            if c.pending_since and now - c.pending_since < PENDING_HOLD_S:
+                continue                                  # it's doing work she started (ADR-0032)
             if self._close(c, "idle"):
                 closed.append(c.id)
         return closed
@@ -600,9 +620,6 @@ class Connections:
             return 403, {"ok": False, "error": "unknown app or wrong secret"}
         if c.state != "on":
             return 409, {"ok": False, "error": "Ian hasn't turned this connection on"}
-        if not c.notices_on:
-            return 200, {"ok": True, "shown": False,
-                         "note": "Ian hasn't turned on notes from this app, so it wasn't shown"}
         name = str(body.get("name", ""))
         if name not in c.notices:
             return 400, {"ok": False, "error": f"'{name}' isn't one of the notices in your connection file"}
@@ -615,8 +632,17 @@ class Connections:
         if len(times) > NOTICES_PER_MINUTE:
             return 429, {"ok": False, "error": f"more than {NOTICES_PER_MINUTE} notices a minute"}
         message = message[:MAX_NOTICE]
+        # Truly always hears back about work she started (ADR-0032); only the note in Ian's window waits for his
+        # OK (ADR-0024).
+        c.pending_since = 0.0
+        if self.inbox is not None:
+            self.inbox.post(cid, c.name, name, message)
         self.publish("connection.notified", {"connection_id": cid, "name": name, "message": message,
-                                             "summary": f"{c.name}: {message}"[:140]}, thread_id="main")
+                                             "shown": c.notices_on, "summary": f"{c.name}: {message}"[:140]},
+                     thread_id="main")
+        if not c.notices_on:
+            return 200, {"ok": True, "shown": False,
+                         "note": "Truly got it; Ian hasn't turned on notes from this app in her window"}
         if self.on_notice:
             self.on_notice(c, name, message)
         return 200, {"ok": True, "shown": True}
