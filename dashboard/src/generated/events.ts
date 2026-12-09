@@ -446,6 +446,7 @@ export interface ConnectionNotifiedPayload {
   connection_id: string;
   name: string;
   message: string;
+  shown?: boolean;
   summary?: string;
 }
 

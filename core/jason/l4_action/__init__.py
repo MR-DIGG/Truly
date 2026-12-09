@@ -22,6 +22,7 @@ from jason.l7_governance import Governance, canon
 
 from . import basics, files
 from .base import EFFECT_WORDS, Capability, ToolCtx, ToolError, ToolResult  # noqa: F401 — re-exported
+from .inbox import Inbox
 from .journal import Journal
 from .locate import Locator
 from .namemap import NameMap
@@ -188,7 +189,9 @@ class Asks:
             return [{"tool_request_id": k, **v["info"]} for k, v in self._pending.items()]
 
 
-# Actions per job, by kind of work (Ian, 2026-12-06: "separate them by task"). policy.toml [budgets] can change them.
+# Actions per job that DIDN'T WORK (failed or refused), by kind of work (Ian, 2026-12-06: "separate them by task").
+# Actions that work never use these up, so a long job runs as long as it's getting somewhere (ADR-0032).
+# policy.toml [budgets] can change them.
 DEFAULT_BUDGETS = {"looking": 60, "changing": 40, "removing": 25, "apps": 40, "other": 15,
                    "tool_calls_per_request": 150}
 BUDGET_WORDS = {"looking": "looks and searches", "changing": "file changes", "removing": "removals",
@@ -217,6 +220,9 @@ class Actions:
                          "namemap": NameMap(self.data_dir / "namemap.sqlite", gov,
                                             publish=lambda t, p, level="info": bus.publish(t, p, level=level),
                                             refresh_s=float(gov.policy.get("find", {}).get("refresh_s", 1800)))}
+        self.services["inbox"] = Inbox()          # notices from apps, for clock.wait (ADR-0032)
+        if connections is not None:
+            connections.inbox = self.services["inbox"]
         self.asks = Asks()
         self.waited_s: dict[str, float] = {}  # request id -> seconds spent waiting for Ian (not her working time)
         self.asker: Callable[[str, dict], None] | None = None   # set by the brain: shows the question to Ian
@@ -247,6 +253,8 @@ class Actions:
     def connections(self, v):
         self.services["connections"] = v
         self.gov.connections = v
+        if v is not None:
+            v.inbox = self.services["inbox"]
 
     # ------------------------------------------------------------------ the catalog
     def registry(self) -> dict[str, Capability]:
@@ -303,6 +311,13 @@ class Actions:
 
         def done(res: ToolResult) -> ToolResult:
             res.tool_request_id = tid
+            if not res.ok and cap.name not in INTERNAL:   # only what didn't work counts (ADR-0032)
+                counts = self._calls.setdefault(request_id, {})
+                kind = budget_kind(cap)
+                counts[kind] = counts.get(kind, 0) + 1
+                counts["all"] = counts.get("all", 0) + 1
+                if len(self._calls) > 200:
+                    self._calls = dict(list(self._calls.items())[-100:])
             self.bus.publish("brain.step.tool_result", {"request_id": request_id, "step_id": step_id, "tool_request_id": tid,
                                                         "ok": res.ok, "summary": (res.summary or res.error)[:140]},
                              request_id=request_id, thread_id=thread_id, span_id=step_span)
@@ -344,30 +359,28 @@ class Actions:
             return done(ToolResult(False, error="; ".join(errors), output="ERROR: " + "; ".join(errors),
                                    summary=f"{cap.name}: {'; '.join(errors)}"[:140]))
 
-        # budget (permissions-model.md §3 step 2), counted per kind of work (Ian, 2026-12-06): looking through
-        # folders one at a time doesn't eat into the actions she needs for apps or changes.
+        # budget (permissions-model.md §3 step 2), per kind of work (Ian, 2026-12-06). Since ADR-0032 it counts
+        # only actions that didn't work: a long job that keeps getting somewhere is never cut off.
         if cap.name not in INTERNAL:
             kind = budget_kind(cap)
             budgets = self.gov.policy.get("budgets", {})
             limit = int(budgets.get(kind, DEFAULT_BUDGETS[kind]))
             total_limit = int(budgets.get("tool_calls_per_request", DEFAULT_BUDGETS["tool_calls_per_request"]))
-            counts = self._calls.setdefault(request_id, {})
-            counts[kind] = counts.get(kind, 0) + 1
-            counts["all"] = counts.get("all", 0) + 1
-            if len(self._calls) > 200:
-                self._calls = dict(list(self._calls.items())[-100:])
-            over = ((kind, counts[kind], limit) if counts[kind] > limit else
-                    ("tool_calls_per_request", counts["all"], total_limit) if counts["all"] > total_limit else None)
+            counts = self._calls.get(request_id, {})
+            over = ((kind, counts.get(kind, 0), limit) if counts.get(kind, 0) >= limit else
+                    ("tool_calls_per_request", counts.get("all", 0), total_limit)
+                    if counts.get("all", 0) >= total_limit else None)
             if over:
                 meter, used, lim = over
                 pub("policy.budget.exhausted", {"meter": meter, "used": used, "limit": lim}, "warn")
                 what = BUDGET_WORDS.get(meter, "actions")
-                pub("tool.denied", {"tool_request_id": tid, "reason": f"more than {lim} {what} in one job",
+                pub("tool.denied", {"tool_request_id": tid, "reason": f"{lim} {what} in this job didn't work",
                                     "decided_by": "policy"}, "warn")
-                return done(ToolResult(False, denied=True, error=f"used all {lim} {what} for this job",
-                                       summary=f"{cap.name}: used all {lim} {what}",
-                                       output=f"DENIED: you've used all {lim} {what} for this job. Do the other parts "
-                                              "if you can, then tell Ian plainly what you didn't get to."))
+                res = ToolResult(False, denied=True, error=f"{lim} {what} in this job didn't work",
+                                 summary=f"{cap.name}: {lim} {what} didn't work",
+                                 output=f"DENIED: {lim} {what} in this job have failed. Stop trying this way; do the "
+                                        "other parts if you can, then tell Ian plainly what didn't work and why.")
+                return done(res)
 
         pub("tool.permission.query", {"tool_request_id": tid, "effect": cap.effect, "scope": scope,
                                       "targets": [{"kind": k, "value": str(v), "effect": e} for k, v, e, _ in targets]})

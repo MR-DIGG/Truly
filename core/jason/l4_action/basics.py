@@ -6,6 +6,7 @@ opening an app by name needs it on the apps list, or Ian's yes.
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -63,6 +64,62 @@ def cancel_reminder(args, ctx):
     if not r:
         raise ToolError(f"no upcoming reminder with id {args['id']}")
     return f"Cancelled the reminder: {r['text']}", f"OK. Cancelled {r['id']}: {r['text']}"
+
+
+WAIT_MAX_MIN = 60.0
+
+
+def _app_id(name: str, ctx) -> str | None:
+    """'TP Transcriber', 'tp_transcriber' or 'transcriber' -> the connection id; None for any app."""
+    conns = ctx.services.get("connections")
+    key = "".join(ch for ch in str(name).lower() if ch.isalnum())
+    if not key:
+        return None
+    apps = conns.listing()["apps"] if conns is not None else []
+    for exact in (True, False):
+        for a in apps:
+            for n in (a["id"], a["name"]):
+                k = "".join(ch for ch in n.lower() if ch.isalnum())
+                if (k == key) if exact else (key in k or k in key):
+                    return a["id"]
+    raise ToolError(f"no connected app called {name}")
+
+
+def wait_for_work(args, ctx):
+    """ADR-0032: a long job waits for an app to finish instead of ending. Wakes early on the app's notice,
+    on any notice if no app is named, or when Ian writes or presses stop."""
+    inbox = ctx.services.get("inbox")
+    if inbox is None:
+        raise ToolError("waiting isn't available")
+    try:
+        minutes = float(args.get("minutes") or 5)
+    except (TypeError, ValueError):
+        raise ToolError("'minutes' must be a number") from None
+    minutes = min(max(minutes, 0.1), WAIT_MAX_MIN)
+    source = _app_id(args["app"], ctx) if args.get("app") else None
+    seen = ctx.services.setdefault("inbox_seen", {})
+    since = seen.get(ctx.request_id, inbox.last_seq)
+    ctx.progress(f"waiting up to {minutes:g} min" + (f" for {args['app']}" if source else ""))
+    t0 = time.monotonic()
+    found, poke = inbox.wait(minutes * 60, since, source, cancel=ctx.services.get("cancel"))
+    took = time.monotonic() - t0
+    if found:
+        seen[ctx.request_id] = max(i["seq"] for i in found)
+    took_words = f"{took / 60:.1f} min" if took >= 60 else f"{took:.0f} s"
+    if found:
+        lines = "\n".join(f"- {i['source_name']} ({i['name']}): {i['message']}" for i in found)
+        return (f"Waited {took_words}; {len(found)} note{'s' if len(found) != 1 else ''} from apps",
+                f"Waited {took_words}. Notes that arrived:\n{lines}\nCarry on with the rest of Ian's request.",
+                {"heard_from": sorted({i["source"] for i in found})})
+    if poke == "stopped":
+        raise ToolError("stopped while waiting")
+    if poke is not None:
+        return (f"Waited {took_words}; Ian wrote",
+                f"Waited {took_words}. Ian just sent a new message"
+                + (f": \"{poke[:300]}\"" if poke else "") + ". It's answered after this job. If it changes "
+                "what he wants, finish up now with \"done\"; otherwise check on the work and carry on.")
+    return (f"Waited {took_words}", f"Waited {took_words}; no note arrived. Check how the work is going "
+            "(the app's status, or the files) and carry on, or wait again if it's still running.")
 
 
 def _live(ctx):
@@ -133,6 +190,11 @@ def capabilities() -> list[Capability]:
           "(YYYY-MM-DD HH:MM or HH:MM, local) or 'in_minutes'.",
           {"text": ("str", True, "what to remind him"), "at": ("str", False, "local time"),
            "in_minutes": ("num", False, "minutes from now")}, handler=set_reminder),
+        C("clock.wait", "look", int((WAIT_MAX_MIN + 1) * 60000),
+          "Wait while an app finishes work you started (a transcription, a render…), then carry on with the job. "
+          "Wakes early when that app says it's done, or when Ian writes. Waiting is part of the job, not the end.",
+          {"minutes": ("num", False, f"longest to wait, up to {WAIT_MAX_MIN:.0f} (default 5)"),
+           "app": ("str", False, "the app you're waiting for; leave out for any")}, handler=wait_for_work),
         C("clock.list_reminders", "look", 1000, "List upcoming reminders.", handler=list_reminders),
         C("clock.cancel_reminder", "change", 1000, "Cancel a reminder by id.", {"id": ("str", True, "reminder id")},
           handler=cancel_reminder),

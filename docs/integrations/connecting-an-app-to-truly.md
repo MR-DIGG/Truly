@@ -1,6 +1,6 @@
 # Connecting your app to Truly
 
-*For the people who make or manage Spark Catcher, the notes app, Storm and its tools, Media Maker, Transcriber, Manifest Studio, Cinema, or any other program that should work with Truly. Version 1.1, December 2026.*
+*For the people who make or manage Spark Catcher, the notes app, Storm and its tools, Media Maker, Transcriber, Manifest Studio, Cinema, or any other program that should work with Truly. Version 1.2, December 2026.*
 
 ## The short version (read this first)
 
@@ -51,7 +51,7 @@ Fill in one row per command. Think about what Ian would ask out loud. Keep each 
   - **changes**: alters, moves or renames something that exists;
   - **removes**: deletes, trashes or archives something.
   If a command can do more than one, pick the strongest. If in doubt, pick the stronger one.
-- **Takes about:** most commands should finish in under 30 seconds. For longer jobs, start the job, return straight away ("Started the render; it'll take about 4 minutes"), and send a notice when it's done (section 5).
+- **Takes about:** most commands should finish in under 30 seconds. For longer jobs, start the job, return straight away ("Started the render; it'll take about 4 minutes") with `"pending": true` in the reply, and send a notice when it's done (section 5). Truly waits for that notice and then carries on with the rest of Ian's request (1.2). A status command ("what's running, how far along") helps her check while she waits.
 - Prefer commands that can be undone, and say in the result how to undo one if there's a way.
 
 ## 2. The connection file
@@ -65,7 +65,7 @@ Put one folder for your app inside Truly's `connections` folder, with one file i
 Ian's Truly folder is `C:\Users\<user>\Documents\Claude\Projects\Truly`. Your installer can write the file there, or you can give the file to Ian and he drops it in. The format is [TOML](https://toml.io): plain text, `name = "value"`. Here is the worksheet above as a connection file:
 
 ```toml
-truly_connection = 1                 # always 1 (version 1.1 only adds optional fields); must be present
+truly_connection = 1                 # always 1 (versions 1.1 and 1.2 only add optional fields); must be present
 
 id = "media_maker"                   # 2–31 characters: lowercase letters, digits, _ ; starts with a letter
 name = "Media Maker"                 # what Ian sees (60 characters max)
@@ -175,6 +175,7 @@ Reply (HTTP 200, JSON):
 - `summary`: one short line Ian may see in the dashboard (200 characters max).
 - `output`: what Truly reads to answer Ian. Be specific: names, paths, counts, ids she may need for a follow-up. Up to 20,000 characters; less is better.
 - On failure: `{"ok": false, "error": "that video is still being imported"}`. Write the error for a person. Truly tells Ian roughly what it says.
+- `pending` (optional, 1.2): `true` when you started work that is still running ("Started the render"). Truly then waits for your notice before she finishes Ian's request, and doesn't ask you to close while it runs. Leave it out or send `false` when the work is done. If you leave it out, Truly guesses from the summary ("Started…", "40% done").
 
 **Health check** (when Truly starts you, then about once a minute while you're running):
 
@@ -203,7 +204,7 @@ X-Truly-Secret: <your secret>
 
 - `name` must be one of the `[[notices]]` in your file. `message` is one or two plain sentences (500 characters max).
 - Truly shows it in her chat and dashboard, and remembers it, so Ian can ask "what did Media Maker say?"
-- Notices are off for every app until Ian picks "Let it send notes" in Truly's Tools tab. While they're off you get 200 `{"ok": true, "shown": false}` and nothing is shown; don't retry.
+- Notes in Ian's window are off for every app until he picks "Let it send notes" in Truly's Tools tab. While they're off you get 200 `{"ok": true, "shown": false}`: Truly still gets the notice for work she's waiting on (1.2), but nothing is shown to Ian; don't retry.
 - Replies: 200 `{"ok": true, "shown": true}`; 403 wrong secret; 409 Ian hasn't turned you on; 400 unknown notice name or empty message; 429 more than 30 a minute.
 - Send it from your app's own process, not from a web page: Truly refuses requests that come from browser pages.
 - Port 7342 is Truly's default. If Truly isn't running, the request fails; drop the notice or try later.
@@ -237,4 +238,4 @@ Not in this version, and possible later if your app needs it: progress updates w
 
 ---
 
-*Contract version 1.1 (`truly_connection = 1` plus optional background fields). Decided in Truly's ADR-0018 and ADR-0020. Questions go to Ian.*
+*Contract version 1.2 (`truly_connection = 1` plus optional background fields and the optional `"pending"` reply field). Decided in Truly's ADR-0018, ADR-0020 and ADR-0032. Questions go to Ian.*

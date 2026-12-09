@@ -116,7 +116,7 @@ class TestFastPath(unittest.TestCase):
         self.assertEqual(route["payload"]["path"], "one")
         call = next(e for e in self.rig.events if e["type"] == "brain.step.model_call" and e["request_id"] == rid)
         self.assertTrue(call["payload"]["cached"])
-        self.assertTrue(call["payload"]["prompt_version"].startswith("base@10+turn@3+living@v"))
+        self.assertTrue(call["payload"]["prompt_version"].startswith("base@10+turn@4+living@v"))
         self.assertEqual({a["kind"] for a in call["artifacts"]}, {"prompt", "model_output"})
 
     def test_memory_carries_the_conversation(self):

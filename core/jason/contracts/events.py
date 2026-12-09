@@ -161,7 +161,7 @@ PAYLOAD_SPECS: dict[str, tuple[tuple[str, ...], dict[str, dict]]] = {
     'clock.reminder.fired': (('due_at', 'missed', 'reminder_id', 'text'), {"due_at": {}, "missed": {}, "reminder_id": {}, "text": {}}),
     'connection.changed': (('actor', 'connection_id', 'state'), {"action": {}, "actor": {}, "connection_id": {"type": "string"}, "rule": {}, "state": {"enum": ["on", "off", "gone"]}, "summary": {"maxLength": 140, "type": "string"}}),
     'connection.found': (('connection_id', 'name', 'state'), {"actions": {"type": "integer"}, "connection_id": {"type": "string"}, "name": {}, "state": {"enum": ["new", "changed"]}, "summary": {"maxLength": 140, "type": "string"}}),
-    'connection.notified': (('connection_id', 'message', 'name'), {"connection_id": {"type": "string"}, "message": {"maxLength": 500, "type": "string"}, "name": {"type": "string"}, "summary": {"maxLength": 140, "type": "string"}}),
+    'connection.notified': (('connection_id', 'message', 'name'), {"connection_id": {"type": "string"}, "message": {"maxLength": 500, "type": "string"}, "name": {"type": "string"}, "shown": {"description": "ADR-0032: Truly always gets the notice; shown says whether it also went in Ian's window", "type": "boolean"}, "summary": {"maxLength": 140, "type": "string"}}),
     'connection.rejected': (('folder', 'reason'), {"folder": {"type": "string"}, "reason": {"type": "string"}, "summary": {"maxLength": 140, "type": "string"}}),
     'connection.started': (('connection_id',), {"connection_id": {"type": "string"}, "pid": {"type": "integer"}, "summary": {"maxLength": 140, "type": "string"}}),
     'connection.status': (('connection_id', 'status'), {"connection_id": {"type": "string"}, "note": {}, "status": {"enum": ["up", "down", "asleep"]}, "summary": {"maxLength": 140, "type": "string"}}),
@@ -293,7 +293,7 @@ BrainWaitingForUserPayload = TypedDict('BrainWaitingForUserPayload', {'request_i
 ClockReminderFiredPayload = TypedDict('ClockReminderFiredPayload', {'reminder_id': Any, 'text': Any, 'due_at': Any, 'missed': Any}, total=False)  # clock.reminder.fired (L4)
 ConnectionChangedPayload = TypedDict('ConnectionChangedPayload', {'connection_id': str, 'state': Literal['on', 'off', 'gone'], 'actor': Any, 'action': Any, 'rule': Any, 'summary': str}, total=False)  # connection.changed (L4)
 ConnectionFoundPayload = TypedDict('ConnectionFoundPayload', {'connection_id': str, 'name': Any, 'state': Literal['new', 'changed'], 'actions': int, 'summary': str}, total=False)  # connection.found (L4)
-ConnectionNotifiedPayload = TypedDict('ConnectionNotifiedPayload', {'connection_id': str, 'name': str, 'message': str, 'summary': str}, total=False)  # connection.notified (L4)
+ConnectionNotifiedPayload = TypedDict('ConnectionNotifiedPayload', {'connection_id': str, 'name': str, 'message': str, 'shown': bool, 'summary': str}, total=False)  # connection.notified (L4)
 ConnectionRejectedPayload = TypedDict('ConnectionRejectedPayload', {'folder': str, 'reason': str, 'summary': str}, total=False)  # connection.rejected (L4)
 ConnectionStartedPayload = TypedDict('ConnectionStartedPayload', {'connection_id': str, 'pid': int, 'summary': str}, total=False)  # connection.started (L4)
 ConnectionStatusPayload = TypedDict('ConnectionStatusPayload', {'connection_id': str, 'status': Literal['up', 'down', 'asleep'], 'note': Any, 'summary': str}, total=False)  # connection.status (L4)

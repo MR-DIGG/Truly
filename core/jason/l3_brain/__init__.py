@@ -45,9 +45,10 @@ def act_schema(tools: list[str]) -> dict:
         "args": {"type": "object"}, "reply": {"type": "string"}}, "required": ["thought", "tool", "args", "reply"]}
 
 
-MAX_TOOLS_PER_STEP = 150  # the per-kind budgets in L4 decide; this is only a backstop
 RESULT_CHARS = 6000        # one tool result as the model sees it
-OLD_RESULT_CHARS = 600     # earlier results are shortened so the context stays small
+STALL_LIMIT = 12           # steps in a row that got nowhere (failed, refused, repeated) before she stops (ADR-0032)
+OUT_TOKENS = 1200          # room kept for her reply in the model's context
+CONTEXT_OVERFLOW = re.compile(r"context|exceed|too long|too many tokens", re.I)
 
 PERSONA_TAG = re.compile(r"<persona_edit>(.*?)</persona_edit>", re.I | re.S)
 # Jason changing his own voice (ADR-0014): <voice scope="always|session|reply">description</voice>
@@ -171,6 +172,83 @@ class TagFilter:
         return rest
 
 
+class JobContext:
+    """Keeps a long job inside the model's context (ADR-0032). The newest steps are sent in full; older steps
+    are folded into a short log of what she did and what came back (one line each), added to Ian's message.
+    When even the log is too long, its oldest lines are counted, not shown. Folding happens in chunks so the
+    start of the prompt stays the same for many steps (llama-server's prompt cache)."""
+
+    LINE = 240
+
+    def __init__(self, base: list[dict], context_tokens: int) -> None:
+        self.base = base
+        self.ctx = max(2048, int(context_tokens))
+        self.base_chars = sum(len(m["content"]) for m in base)
+        self.cpt = 3.2                       # characters per token, corrected from the model's own counts
+        self.base_tokens = self.base_chars / self.cpt
+        self.folded = 0                      # turns[:folded] are in the log
+        self.log: list[str] = []
+        self.shrink = 1.0
+
+    def learn(self, msgs: list[dict], input_tokens: int) -> None:
+        chars = sum(len(m["content"]) for m in msgs)
+        if input_tokens and chars:
+            self.cpt = min(5.0, max(2.0, chars / input_tokens))
+            self.base_tokens = self.base_chars / self.cpt
+
+    def squeeze(self) -> None:
+        self.shrink *= 0.6
+
+    def _room(self) -> float:
+        """Characters left for this job's steps."""
+        tokens = self.ctx - self.base_tokens - OUT_TOKENS - 300
+        return max(1500.0, tokens * self.cpt * self.shrink)
+
+    @staticmethod
+    def _line(m: dict) -> str:
+        text = m["content"]
+        if m["role"] == "assistant":
+            a = parse_json(text) or {}
+            args = json.dumps(a.get("args") or {}, ensure_ascii=False, default=str)
+            return f"- you: {a.get('tool', '?')} {args}"[:JobContext.LINE]
+        first = " ".join(text.split())
+        return f"  → {first}"[:JobContext.LINE]
+
+    def messages(self, turns: list[dict]) -> list[dict]:
+        room = self._room()
+        recent_room, log_room = room * 0.65, room * 0.35
+        size = sum(len(m["content"]) for m in turns[self.folded:])
+        if size > recent_room:
+            # fold the oldest steps until the rest takes half the room, so this doesn't happen every step
+            while self.folded < len(turns) - 2 and size > recent_room * 0.5:
+                m = turns[self.folded]
+                self.log.append(self._line(m))
+                size -= len(m["content"])
+                self.folded += 1
+        kept = [dict(m) for m in turns[self.folded:]]
+        if kept and size > recent_room:          # the newest result alone is too big: shorten it
+            over = int(size - recent_room)
+            last = kept[-1]
+            last["content"] = last["content"][:max(400, len(last["content"]) - over)] + "\n…(cut to fit)"
+        msgs = [dict(m) for m in self.base]
+        if self.log:
+            lines, total, hidden = [], 0, 0
+            for line in reversed(self.log):
+                if total + len(line) + 1 > log_room:
+                    hidden = len(self.log) - len(lines)
+                    break
+                lines.append(line)
+                total += len(line) + 1
+            lines.reverse()
+            head = ("\n\nSO FAR IN THIS JOB (your earlier steps, shortened; the newest are below in full):\n"
+                    + (f"({hidden} earlier steps not shown. Check with your tools if you need what they found.)\n"
+                       if hidden else ""))
+            msgs[-1]["content"] = msgs[-1]["content"] + head + "\n".join(lines)
+        if kept and kept[0]["role"] == "user" and msgs[-1]["role"] == "user":
+            msgs[-1]["content"] += "\n\n" + kept.pop(0)["content"]   # keep the turns alternating
+        return msgs + kept
+
+
 class Brain:
     def __init__(self, *, root: Path, bus: EventBus, artifacts: ArtifactStore, memory: Memory, persona: PersonaStore,
                  gov: Governance, actions: Actions, models, hub: Hub):
@@ -185,6 +263,7 @@ class Brain:
         self.busy = False
         self._recent_results: list[tuple[float, str]] = []  # what tools found in earlier requests (2026-12-06)
         self.actions.asker = self._ask_ian
+        self.actions.services["cancel"] = self.cancel   # clock.wait wakes when Ian presses stop (ADR-0032)
         self._worker = threading.Thread(target=self._loop, name="Brain", daemon=True)
         self._worker.start()
 
@@ -264,9 +343,15 @@ class Brain:
     # ---------------------------------------------------------------- entry
     def submit(self, percept: Percept) -> None:
         self.queue.put(percept)
+        inbox = self.actions.services.get("inbox")
+        if inbox is not None and self.busy:
+            inbox.poke(getattr(percept, "text", "") or "")   # a waiting job hears that Ian wrote (ADR-0032)
 
     def cancel_current(self) -> None:
         self.cancel.set()
+        inbox = self.actions.services.get("inbox")
+        if inbox is not None:
+            inbox.poke("stopped")
 
     def _loop(self) -> None:
         while True:
@@ -326,6 +411,28 @@ class Brain:
         if res.finish_reason == "cancelled":
             raise Cancelled()
         return res
+
+    def _context_tokens(self) -> int:
+        specs = getattr(self.models, "specs", None) or {}
+        spec = specs.get("brain") if isinstance(specs, dict) else None
+        return int(getattr(spec, "context", 0) or 16384)
+
+    def _call_fitting(self, job: "JobContext", turns: list[dict], *, rid, thread, span, root, version, schema):
+        """One TURN model call with the job's steps fitted into the model's context (ADR-0032): newest steps in
+        full, older ones as a short log. If the model still says it's too long, fit tighter and try again."""
+        for attempt in range(4):
+            msgs = job.messages(turns)
+            try:
+                res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1", messages=msgs,
+                                 version=version, json_schema=schema, max_tokens=OUT_TOKENS, temperature=0.4)
+            except ModelUnavailable as exc:
+                if attempt == 3 or not CONTEXT_OVERFLOW.search(str(exc)) or "port" in str(exc):
+                    raise
+                job.squeeze()
+                continue
+            job.learn(msgs, res.input_tokens)
+            return res
+        raise ModelUnavailable("the job didn't fit in my model's memory")
 
     def _persona_judge(self, system: str, user: str) -> dict | None:
         provider = self.models.provider("brain") if self.models else None
@@ -476,25 +583,30 @@ class Brain:
         turns: list[dict] = []
         reply, total_ms, used, failures, nudged, said = "", 0.0, 0, 0, False, []
         guard = not st.get("memory_note")
-        for i in range(MAX_TOOLS_PER_STEP + 1):
+        job = JobContext(base_msgs, self._context_tokens())
+        inbox = self.actions.services.get("inbox")
+        if inbox is not None:
+            self.actions.services.setdefault("inbox_seen", {})[rid] = inbox.last_seq
+        pending: dict[str, str] = {}       # app id -> app name, still working on something she started (ADR-0032)
+        stalled, progress, nudge_mark = 0, 0, -1
+        i = -1
+        while True:                        # no step cap: she stops when done or when she's getting nowhere (ADR-0032)
+            i += 1
             self._check(t0)
-            if self._busy_ms(t0, rid) > float(self.gov.bound("hard_request_ms", 600000)):
+            limit_ms = float(self.gov.bound("hard_request_ms", 0) or 0)
+            if limit_ms > 0 and self._busy_ms(t0, rid) > limit_ms:
                 st["flags"].append("time_limit")
                 break
-            for old in turns[:-2]:  # keep the context small: only the latest result in full
-                if old["role"] == "user" and len(old["content"]) > OLD_RESULT_CHARS:
-                    old["content"] = old["content"][:OLD_RESULT_CHARS] + "\n…(shortened)"
-            res = self._call("brain", rid=rid, thread=thread, span=span, root=root, step_id="s1",
-                             messages=base_msgs + turns, version=version, json_schema=schema,
-                             max_tokens=1200, temperature=0.4)
+            res = self._call_fitting(job, turns, rid=rid, thread=thread, span=span, root=root, version=version,
+                                     schema=schema)
             st["tokens"] += res.input_tokens + res.output_tokens
             total_ms += res.duration_ms
             a = parse_json(res.text) or {}
             tool = str(a.get("tool", "done"))
-            if tool == "done" or i == MAX_TOOLS_PER_STEP:
+            if tool == "done":
                 reply = str(a.get("reply") or a.get("notes") or "").strip()
                 visible = HIDDEN_TAGS.sub("", reply)
-                if not strip_markup(visible).strip() and "empty_retry" not in st["flags"] and i < MAX_TOOLS_PER_STEP:
+                if not strip_markup(visible).strip() and "empty_retry" not in st["flags"]:
                     # never leave Ian with nothing (e.g. only a <persona_edit> tag): keep the tag, ask for words
                     st["flags"].append("empty_retry")
                     said.append(reply)
@@ -502,8 +614,20 @@ class Brain:
                               {"role": "user", "content": "(You didn't say anything visible. Reply to me now in one or "
                                "two short sentences, in your voice, with no tags.)"}]
                     continue
+                if pending and progress != nudge_mark and stalled < STALL_LIMIT:
+                    # an app is still doing work she started: waiting is part of the job, not the end (ADR-0032)
+                    nudge_mark = progress
+                    st["flags"].append("wait_nudged")
+                    names = ", ".join(pending.values())
+                    first = next(iter(pending.values()))
+                    turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
+                              {"role": "user", "content": f"CHECK: {names} is still working on something you started, "
+                               "so Ian's request isn't finished. Wait for it with clock.wait (\"app\": \"" + first +
+                               "\"), then check the result and carry on with the rest of what he asked. Only stop now "
+                               "if Ian asked you to stop or something really blocks you; then say so plainly."}]
+                    continue
                 bad = unbacked_claims(strip_markup(visible), st.get("ledger", []), known=p.text) if guard else []
-                if bad and not nudged and i < MAX_TOOLS_PER_STEP:
+                if bad and not nudged:
                     # one chance to actually do it (or say it isn't done) before the plain fallback
                     nudged = True
                     st["flags"].append("claim_nudged")
@@ -515,7 +639,7 @@ class Brain:
                 led = st.get("ledger", [])
                 last = led[-1] if led else None
                 if (last and not last["ok"] and not last["denied"] and MISSING.search(last.get("error") or "")
-                        and "find_nudged" not in st["flags"] and i < MAX_TOOLS_PER_STEP
+                        and "find_nudged" not in st["flags"]
                         and not any(e["tool"] == "fs.find" for e in led)):
                     # one miss never ends a job (Ian, ADR-0028): look by name everywhere before giving up
                     st["flags"].append("find_nudged")
@@ -525,7 +649,7 @@ class Brain:
                                "capitals, spaces, dashes and underscores, and finds close matches), then carry on."}]
                     continue
                 goal = self._goal_check(p.text, visible, led, rid, thread, span) \
-                    if "goal_nudged" not in st["flags"] and i < MAX_TOOLS_PER_STEP else None
+                    if "goal_nudged" not in st["flags"] else None
                 if goal:
                     # she must not stop one step short or ask Ian to pick when his words point at one thing
                     # (ADR-0030 §6: the goal check, in code)
@@ -533,19 +657,21 @@ class Brain:
                     turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
                               {"role": "user", "content": goal}]
                     continue
-                if i == MAX_TOOLS_PER_STEP and tool != "done":
-                    st["flags"].append("tool_limit")
                 break
             args = a.get("args") if isinstance(a.get("args"), dict) else {}
             key = tool + " " + json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
             done_calls = st.setdefault("done_calls", {})
             cap0 = self.actions.registry().get(tool)
-            if key in done_calls and getattr(cap0, "effect", "look") == "look":
+            # A connected app's answers change on their own (a job's progress), and so does the clock: only
+            # repeated looks at files are blocked (ADR-0032).
+            repeatable = cap0 is None or getattr(cap0, "source", "built in") != "built in" or tool.startswith("clock.")
+            if key in done_calls and getattr(cap0, "effect", "look") == "look" and not repeatable:
                 # no going round in circles (Ian, 2026-12-06: the same search 5 times, the same folders 4 times):
                 # a repeated look isn't run again; she's shown what it found the first time
                 st["flags"].append("repeat_blocked")
+                stalled += 1
                 repeats = st["flags"].count("repeat_blocked")
-                if repeats > 5:
+                if repeats > 5 or stalled >= STALL_LIMIT:
                     break   # the honest what-happened reply below says what she found
                 turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
                           {"role": "user", "content": f"RESULT of {tool}: not run, you already did exactly this in "
@@ -555,27 +681,47 @@ class Brain:
                               if repeats >= 3 else "")}]
                 continue
             target = args.get("path") or args.get("folder") or args.get("target") or ""
-            self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "act", "tool": tool,
-                                   "text": f"{tool} {Path(str(target)).name if target else ''}".strip()})
+            label = (f"waiting for {args.get('app') or 'an app'}" if tool == "clock.wait" else
+                     f"{tool} {Path(str(target)).name if target else ''}".strip())
+            self.hub.send(thread, {"type": "status", "request_id": rid, "stage": "act", "tool": tool, "text": label})
+            w0 = time.perf_counter()
             rr = self.actions.invoke(tool, args, goal=p.text[:200], request_id=rid, thread_id=thread, step_id="s1",
                                      step_span=span, cancel=self.cancel)
+            if tool == "clock.wait":    # waiting isn't her working time (like waiting for Ian's answer)
+                self.actions.waited_s[rid] = self.actions.waited_s.get(rid, 0.0) + (time.perf_counter() - w0)
+                done_calls.clear()      # time has passed: earlier looks may be out of date
             used += 1
             cap = self.actions.registry().get(tool)
             if rr.ok and getattr(cap, "effect", "look") != "look":
                 done_calls.clear()   # something changed: earlier looks may be out of date
             done_calls[key] = (rr.output if rr.ok else "ERROR: " + (rr.error or "failed"))[:4000]
+            info = rr.data if isinstance(rr.data, dict) else {}
+            if rr.ok and info.get("app"):
+                if info.get("pending"):
+                    pending[info["app"]] = getattr(cap, "source", info["app"])
+                else:
+                    pending.pop(info["app"], None)
+            for app_id in (info.get("heard_from") or []) if rr.ok else []:
+                pending.pop(app_id, None)
             st.setdefault("ledger", []).append({
                 "tool": tool, "effect": getattr(cap, "effect", "look"), "ok": rr.ok, "denied": rr.denied,
                 "summary": rr.summary, "error": rr.error, "output": rr.output[:4000]})
             if rr.ok:
                 failures = 0   # only failures in a row count (Ian: let her keep trying, ADR-0028)
+                stalled = 0
+                progress += 1
                 self._recent_results.append((time.time(), f"{tool}: {rr.summary}\n{rr.output[:500]}"))
                 self._recent_results = self._recent_results[-20:]
-            elif not rr.denied:
-                failures += 1
+            else:
+                stalled += 1
+                if not rr.denied:
+                    failures += 1
             out = rr.output if len(rr.output) <= RESULT_CHARS else rr.output[:RESULT_CHARS] + "\n…(cut)"
             turns += [{"role": "assistant", "content": json.dumps(a, ensure_ascii=False)},
                       {"role": "user", "content": f"RESULT of {tool}: {'ok' if rr.ok else 'not ok'}\n{out}"}]
+            if stalled >= STALL_LIMIT:
+                st["flags"].append("stalled")   # getting nowhere: the honest what-happened reply says why
+                break
             if failures == 8:
                 st["flags"].append("tools_kept_failing")
                 turns.append({"role": "user", "content": "8 tools in a row failed. Try a different way (fs.find "

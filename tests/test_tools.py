@@ -414,25 +414,48 @@ class TestFileBasics(unittest.TestCase):
         self.assertTrue(later[0]["missed"])
         self.assertIn(time.strftime("%Y"), self.inv("clock.now", {}).output)
 
+    def test_wait_wakes_on_a_notice_on_ian_and_on_time(self):
+        """ADR-0032: clock.wait is allowed (her own thing, no target) and ends early when there's news."""
+        self.assertEqual(self.rig.gov.decide("clock.wait", []).decision, "allow")
+        inbox = self.rig.brain.actions.services["inbox"]
+        t0 = time.monotonic()
+        r = self.inv("clock.wait", {"minutes": 0.02})
+        self.assertTrue(r.ok, r.error)
+        self.assertIn("no note arrived", r.output)
+        self.assertGreater(time.monotonic() - t0, 1.0)
+        threading.Timer(0.3, lambda: inbox.post("media_maker", "Media Maker", "done", "Clip ready.")).start()
+        t0 = time.monotonic()
+        r = self.rig.inv("clock.wait", {"minutes": 5}, rid="w2")
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertIn("Media Maker (done): Clip ready.", r.output)
+        self.assertEqual(r.data, {"heard_from": ["media_maker"]})
+        threading.Timer(0.3, lambda: inbox.poke("how's it going?")).start()
+        r = self.rig.inv("clock.wait", {"minutes": 5}, rid="w3")
+        self.assertIn("how's it going?", r.output)
+        self.assertIn("no connected app called", self.inv("clock.wait", {"app": "nothing like it"}).error)
+
     def test_unknown_tool_and_budget(self):
         self.assertIn("no tool called", self.inv("fs.format_disk", {}).error)
         self.assertIn("no tool called", self.inv("proc.run_script", {}).error, "the sandbox is gone (ADR-0017)")
-        # budgets are per kind of work (2026-12-06): using up one kind leaves the others
-        self.rig.gov.policy["budgets"].update({"other": 2, "looking": 3})
+        # budgets are per kind of work (2026-12-06) and, since ADR-0032, count only actions that didn't work
+        self.rig.gov.policy["budgets"].update({"other": 2, "looking": 3, "tool_calls_per_request": 4})
+        for _ in range(20):
+            self.assertTrue(self.rig.inv("clock.now", {}, rid="b").ok, "actions that work never use a budget up")
         for _ in range(2):
-            self.assertTrue(self.rig.inv("clock.now", {}, rid="b").ok)
+            r = self.rig.inv("clock.cancel_reminder", {"id": "nope"}, rid="b")
+            self.assertFalse(r.ok)
+            self.assertFalse(r.denied)
         r = self.rig.inv("clock.now", {}, rid="b")
         self.assertTrue(r.denied)
-        self.assertIn("used all 2 other actions", r.error)
+        self.assertIn("2 other actions in this job didn't work", r.error)
         ex = [e["payload"] for e in self.rig.events if e["type"] == "policy.budget.exhausted"]
         self.assertEqual(ex[-1]["meter"], "other")
-        for _ in range(3):
-            self.assertTrue(self.rig.inv("fs.list", {"path": str(self.h)}, rid="b").ok, "looking has its own budget")
-        self.assertIn("looks and searches", self.rig.inv("fs.list", {"path": str(self.h)}, rid="b").error)
-        self.rig.gov.policy["budgets"].update({"tool_calls_per_request": 2})
-        self.assertTrue(self.rig.inv("fs.list", {"path": str(self.h)}, rid="c").ok)
-        self.assertTrue(self.rig.inv("clock.now", {}, rid="c").ok)
-        self.assertIn("actions in all", self.rig.inv("clock.now", {}, rid="c").error)
+        self.assertTrue(self.rig.inv("fs.list", {"path": str(self.h)}, rid="b").ok, "looking has its own budget")
+        for _ in range(2):
+            self.assertFalse(self.rig.inv("clock.cancel_reminder", {"id": "nope"}, rid="c").ok)
+        self.assertFalse(self.rig.inv("fs.read", {"path": str(self.h)}, rid="c").ok)
+        self.assertFalse(self.rig.inv("fs.read", {"path": str(self.h)}, rid="c").ok)
+        self.assertIn("actions in all", self.rig.inv("fs.list", {"path": str(self.h)}, rid="c").error)
 
 
 class TestDrives(unittest.TestCase):

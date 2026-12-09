@@ -60,6 +60,7 @@ Capability(name="fs.move", effect="change", timeout_ms=60000,
 | `fs` | `recent_changes`, `undo` | look / change | The change journal. |
 | `pc` | `open` | look | A file or folder (look on it), or an app by name (apps list). Never programs or scripts. |
 | `clock` | `now`, `set_reminder`, `list_reminders`, `cancel_reminder` | look / make / change | Her own data: no target. |
+| `clock` | `wait` | look | ADR-0032: wait (up to 60 min) while an app finishes work she started; wakes early on that app's notice, or when Ian writes or presses stop. Waiting isn't her working time. No target. |
 | `listen` | `transcribe` | look | ADR-0023: the last minutes of mic sound (kept in memory only while live listening is on) as text with times. Her own data: no target. |
 | `listen` | `stop` | change | ADR-0023: turn live listening off when Ian asks. She can't turn it on; Ian does, from the tray or the window. No target. |
 | `jason` | `persona.edit` | change | Living persona only, gated by L5 `PersonaGate` (ADR-0007). Internal. |
