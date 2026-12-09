@@ -1,6 +1,6 @@
 # L7 policy (L7 §5). TOML instead of YAML so it loads with Python's standard library.
 # Changing [hosts], off_limits, or anything marked Ian-only is an Ian-only change (ADR-0009, permissions-model.md).
-version = 4
+version = 5
 
 [places]                      # ADR-0017. "~" = Ian's home folder, "{jason}" = Truly's app folder.
 # A place covers a folder and everything inside it. The most specific place decides.
@@ -36,10 +36,11 @@ allow = []                   # offline (ADR-0009). Ian only. App connections are
 max_steps_per_request = 12
 max_critique_loops = 2
 soft_request_ms = 60000
-hard_request_ms = 600000       # 10 minutes of her own work; waiting for Ian's answers doesn't count
+hard_request_ms = 0            # no time limit on a job (ADR-0032); a number here (ms of her own work) sets one
 
 [budgets]
-# Actions in one job, per kind of work (Ian, 2026-12-06: "separate them by task"). Waiting for Ian doesn't count.
+# Actions in one job that DIDN'T WORK (failed or refused), per kind of work (Ian, 2026-12-06: "separate them by
+# task"). Actions that work never use these up, so a long job keeps going while it gets somewhere (ADR-0032).
 looking  = 60                # look in a folder, read, search, check a file
 changing = 40                # make, edit, copy, move, rename
 removing = 25                # Recycle Bin, tidying empty folders (each still asks)
