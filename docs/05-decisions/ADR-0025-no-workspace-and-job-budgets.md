@@ -1,6 +1,6 @@
 # ADR-0025: No workspace; action budgets per kind of work; she waits for Ian's answers
 
-**Status:** Accepted (2026-12-06). Supersedes the workspace part of ADR-0017 §1 and ADR-0021.
+**Status:** Accepted (2026-12-06). Supersedes the workspace part of ADR-0017 §1 and ADR-0021. Its budgets now count only actions that didn't work, per ADR-0032.
 
 ## Context
 After the 2026-12-06 failures (ADR-0024), Ian: "6 steps FOR EVERYTHING? … It takes her 5 just to open an app. Why did she look in her workspace at all? She doesn't even need a workspace. Also I'm going to need her to not just give up when she asks permission." Then: "Fuck the workspace entirely. … not just up the tries but separate them by task. She should get 50 tries to look for files if she is doing it one folder at a time."

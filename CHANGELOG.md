@@ -2,6 +2,16 @@
 
 All notable changes to the Jason design. Newest first.
 
+## 2026-12-08
+- **Long jobs keep going (ADR-0032).** Ian: "truly got stuck on a task that took longer than she could handle, I want her to keep going." Her log: a 225-recording transcription job ended every time a recording took a while ("it'll notify me"), the app's done-notice was dropped, each "keep going" started over, and her context was already ~11k of 16k tokens before the first step.
+  - New `clock.wait`: waits (up to 60 min) for an app's work; wakes on its notice, or when Ian writes or presses stop. Not counted as her working time.
+  - App notices always reach Truly when the app is on; the "Let it send notes" switch only decides whether Ian's window shows them. `connection.notified` gets `shown`.
+  - Saying "done" while an app is still working for her sends her back to wait and carry on. Contract 1.2: optional `"pending": true` in action replies.
+  - No step cap, no time limit by default (`hard_request_ms = 0`); budgets count only actions that didn't work. She stops when done, when Ian stops her, or when 12 steps in a row got nowhere.
+  - `JobContext` keeps any job inside the model's context: newest steps in full, older ones as a short log, folded in chunks; tighter and retried if llama-server says it's too long.
+  - App status checks are never blocked as repeats; the idle closer no longer asks an app to quit while it's starting or working for her.
+  - `turn.md` v4, `policy.toml` v5, connection contract 1.2.
+
 ## 2026-12-07
 - **A real wake word, talking over her by name, and short spoken questions (ADR-0031).** Ian: "you can't interrupt and there is no wake word and when she responds she will sometimes read your entire message." Her log showed the read-back was permission questions ("It's for:" + his whole message) spoken even when he typed.
   - Wake word: sherpa-onnx's small keyword spotter listens only for "Truly" (`[kws]`, installer adds it, 17 MB); the full recognizer starts only after it hears her name. Without it, the old transcript check stays.
