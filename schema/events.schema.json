@@ -701,6 +701,10 @@
           "type": "string",
           "maxLength": 500
         },
+        "shown": {
+          "type": "boolean",
+          "description": "ADR-0032: Truly always gets the notice; shown says whether it also went in Ian's window"
+        },
         "summary": {
           "type": "string",
           "maxLength": 140
